@@ -360,3 +360,4 @@ class AIGeneration(models.Model):
 
 
 from .clinical_models import GuidelineDocument, ClinicalDeadlineRule, MedicalReviewer, ClinicalDeadlineProposal  # noqa: E402,F401
+from .terminology_models import MedicalTermMapping  # noqa: E402,F401

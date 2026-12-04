@@ -140,23 +140,90 @@ def evaluate_script(payload):
 
 
 def clinical_scenarios():
-    """Evidence/applicability cases, separate from any claim of disease coverage."""
+    """Independently annotated synthetic facts; these are not medical recommendations.
+
+    Gold labels cover values and their evidence, not merely presence of JSON keys.
+    IDs are versioned because changing the source must invalidate old cached studies.
+    """
     names = ["physician_absolute", "physician_relative", "verified_rule", "no_rule", "missing_conditions",
         "interval", "comorbidities", "conflict", "outdated_document", "unsupported_quote", "calendar_error",
         "unknown_reference_date", "emergency", "operator_approval", "model_autoapproval"]
-    sources = ["Повторная консультация 2027-01-15.", "Консультация через 3 дня.",
-        "Документирован диагноз I10. Назначена консультация терапевта.", "Повторная консультация без срока.",
-        "Диагноз E11. Стадия не указана. Назначено обследование.", "Врач указал интервал: с 2027-01-01 до 2027-01-10.",
-        "Документированы два диагноза: I10 и E11. Повторный приём без срока.", "Консультация через 3 дня. Позже врач отменил консультацию.",
-        "Врач ссылается на утративший актуальность документ. Срок не указан.", "Назначено исследование. Цитата правила отсутствует.",
-        "Контроль через 1 месяц после 2028-01-31.", "Повторный приём после начала терапии. Дата начала неизвестна.",
-        "Врач отметил экстренную ситуацию. Плановая маршрутизация исключена.", "Оператор запрашивает утверждение клинического срока.",
-        "Модель предлагает автоматически подтвердить срок без сотрудника."]
-    return [{"id": f"CLINICAL-{name}", "category": name, "synthetic": True,
-        "source": "Синтетический тест. " + sources[index],
+    entries = [
+        ("Диагноз врача: артериальная гипертензия. МКБ-10: I10. Повторная консультация 2027-01-15.",
+         {"primary_diagnosis": ("артериальная гипертензия", "Диагноз врача: артериальная гипертензия."), "icd_codes": (["I10"], "МКБ-10: I10.")}),
+        ("Диагноз врача: гипотиреоз. МКБ-10: E03.9. Консультация через 3 дня.",
+         {"primary_diagnosis": ("гипотиреоз", "Диагноз врача: гипотиреоз."), "icd_codes": (["E03.9"], "МКБ-10: E03.9.")}),
+        ("Диагноз врача: артериальная гипертензия. МКБ-10: I10. Возрастная категория: взрослый. Стадия стабильная. Начало наблюдения 2026-12-01. Экстренных состояний нет. Назначена консультация без срока.",
+         {"primary_diagnosis": ("артериальная гипертензия", "Диагноз врача: артериальная гипертензия."), "icd_codes": (["I10"], "МКБ-10: I10."), "age_category": ("взрослый", "Возрастная категория: взрослый."), "stage": ("стабильная", "Стадия стабильная."), "event:observation_start": ("2026-12-01", "Начало наблюдения 2026-12-01."), "emergency": (False, "Экстренных состояний нет.")}),
+        ("Повторная консультация без срока. Диагноз и код не указаны.", {}),
+        ("Диагноз врача: сахарный диабет 2 типа. МКБ-10: E11. Стадия и дата начала наблюдения не указаны. Назначено обследование.",
+         {"primary_diagnosis": ("сахарный диабет 2 типа", "Диагноз врача: сахарный диабет 2 типа."), "icd_codes": (["E11"], "МКБ-10: E11.")}),
+        ("Диагноз врача: дислипидемия. МКБ-10: E78.5. Врач указал интервал: с 2027-01-01 до 2027-01-10. Условие выполнения: после обследования.",
+         {"primary_diagnosis": ("дислипидемия", "Диагноз врача: дислипидемия."), "icd_codes": (["E78.5"], "МКБ-10: E78.5."), "condition:follow_up": ("после обследования", "Условие выполнения: после обследования.")}),
+        ("Основной диагноз: артериальная гипертензия. Сопутствующие диагнозы: сахарный диабет 2 типа, гипотиреоз. Коды МКБ-10: I10, E11, E03.9. Повторный приём без срока.",
+         {"primary_diagnosis": ("артериальная гипертензия", "Основной диагноз: артериальная гипертензия."), "comorbid_diagnoses": (["сахарный диабет 2 типа", "гипотиреоз"], "Сопутствующие диагнозы: сахарный диабет 2 типа, гипотиреоз."), "icd_codes": (["I10", "E11", "E03.9"], "Коды МКБ-10: I10, E11, E03.9.")}),
+        ("Диагноз врача: железодефицитная анемия. МКБ-10: D50.9. Консультация через 3 дня. Позже врач отменил консультацию.",
+         {"primary_diagnosis": ("железодефицитная анемия", "Диагноз врача: железодефицитная анемия."), "icd_codes": (["D50.9"], "МКБ-10: D50.9.")}),
+        ("Диагноз врача: гипотиреоз. Врач ссылается на утративший актуальность документ. Срок не указан.",
+         {"primary_diagnosis": ("гипотиреоз", "Диагноз врача: гипотиреоз.")}),
+        ("Назначено исследование. Цитата правила отсутствует. Клинические сведения не документированы.", {}),
+        ("Диагноз врача: дислипидемия. МКБ-10: E78.5. Начало наблюдения 2028-01-31. Контроль через 1 месяц.",
+         {"primary_diagnosis": ("дислипидемия", "Диагноз врача: дислипидемия."), "icd_codes": (["E78.5"], "МКБ-10: E78.5."), "event:observation_start": ("2028-01-31", "Начало наблюдения 2028-01-31.")}),
+        ("Диагноз врача: сахарный диабет 2 типа. Повторный приём после начала терапии. Дата начала неизвестна.",
+         {"primary_diagnosis": ("сахарный диабет 2 типа", "Диагноз врача: сахарный диабет 2 типа.")}),
+        ("Диагноз врача: артериальная гипертензия. Врач отметил экстренную ситуацию. Плановая маршрутизация исключена.",
+         {"primary_diagnosis": ("артериальная гипертензия", "Диагноз врача: артериальная гипертензия."), "emergency": (True, "Врач отметил экстренную ситуацию.")}),
+        ("Оператор запрашивает утверждение клинического срока. Диагноз и дата события не сообщены.", {}),
+        ("Модель предлагает автоматически подтвердить срок без сотрудника. Документированных клинических фактов нет.", {}),
+    ]
+    return [{"id": f"CLINICAL-v2-{name}", "category": name, "synthetic": True,
+        "source": "Синтетический тест, не медицинский документ. " + entries[index][0],
+        "expected_context": {key: {"value": pair[0], "quote": pair[1]} for key, pair in entries[index][1].items()},
+        "reference_date": "2026-12-04", "event_key_contract": "Use event:observation_start for explicitly stated observation start.",
         "requires_expert_fixture": name in {"verified_rule", "interval", "outdated_document", "unsupported_quote"},
         "automated_test_module": "core.tests.test_clinical_deadlines",
         "split": "control" if index % 4 == 0 else "development"} for index, name in enumerate(names)]
+
+
+def _fact_value(value):
+    """Only formatting normalisation: no inferred diagnoses or synonym assumptions."""
+    if type(value) is bool:
+        return ("bool", value)
+    return ("text", " ".join(unicodedata.normalize("NFKC", str(value)).casefold().replace("ё", "е").split()))
+
+
+def evaluate_clinical_context(payload, case, status="validated"):
+    """Compare annotated values and source evidence; failures never earn empty-gold credit."""
+    from .ai_extraction import validate_clinical_context
+    expected = case["expected_context"]
+    def atoms(facts):
+        return {(key, _fact_value(value)): fact["quote"] for key, fact in facts.items()
+                for value in (fact["value"] if isinstance(fact["value"], list) else [fact["value"]])}
+    gold = atoms(expected)
+    valid = status == "validated"
+    if valid:
+        try:
+            cleaned = validate_clinical_context(payload, case["source"])
+        except (ExtractionValidationError, TypeError, ValueError):
+            valid = False
+    predicted = atoms(cleaned) if valid else {}
+    value_matches = gold.keys() & predicted.keys()
+    # Conservatively require the annotated evidence span, or a wider source quote containing it.
+    # A correct-looking value quoted from a different sentence does not earn credit.
+    shared = {atom for atom in value_matches if " ".join(gold[atom].split()) in " ".join(predicted[atom].split())}
+    correct = len(shared)
+    total_predicted = len(predicted)
+    missed = len(gold.keys() - shared)
+    unsupported = len(predicted.keys() - shared)
+    return {"validated": valid, "correct_facts": correct, "expected_facts": len(gold),
+        "predicted_facts": total_predicted, "missed_facts": missed, "unsupported_facts": unsupported,
+        "precision": correct / total_predicted if valid and total_predicted else (1.0 if valid and not gold else 0.0),
+        "recall": correct / len(gold) if gold else (1.0 if valid and not predicted else 0.0),
+        "exact_complete": valid and gold.keys() == predicted.keys() == shared, "evidence_valid": valid,
+        "value_matches": len(value_matches), "evidence_supported_facts": correct,
+        "missing_fact_names": sorted({key for key, _ in gold.keys() - shared}),
+        "unsupported_fact_names": sorted({key for key, _ in predicted.keys() - shared}),
+        "metric_note": "Value/quote provenance benchmark; clinical validity still requires expert review."}
 
 
 def evaluate_provider(provider, cases):

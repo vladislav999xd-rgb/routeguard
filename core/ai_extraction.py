@@ -27,9 +27,14 @@ CLINICAL_CONTEXT_PROMPT = """Return JSON containing only documented clinical fac
 synthetic source. Do not diagnose or infer. Allowed keys: primary_diagnosis, comorbid_diagnoses,
 icd_codes, age_category, stage, therapy_changes, medical_events, assignment_conditions, emergency.
 Also allowed are event:<name> and condition:<name>, where name contains 1-60 letters, digits,
-underscores or hyphens. event:<name>.value is an ISO YYYY-MM-DD date explicitly written in the
-source quote. condition:<name>.value is an exact documented scalar string present in the quote.
+underscores or hyphens. event:<name>.value is an ISO YYYY-MM-DD date supported by a complete
+date in the source quote (ISO, DD.MM.YYYY, DD/MM/YYYY, or Russian month name). Never guess a year.
+condition:<name>.value is an exact documented scalar string present in the quote.
 Use the physician's exact age category words; never infer adult/child from an age or birth date.
+Use event:visit for an explicitly dated primary visit, event:observation_start for an explicitly
+dated 'начало наблюдения', and condition:follow_up for an explicit 'условие выполнения'.
+When supplied, documented_event_keys describe rule vocabulary only; use a key only if the
+source explicitly documents that event and date. A requested key is never evidence of a fact.
 Never convert absent information into false. emergency requires an explicit emergency statement
 or an explicit statement that no emergency condition is present.
 Each fact must contain exactly value and quote; quote is an exact source span. Omit unknown facts.
@@ -61,10 +66,12 @@ def validate_clinical_context(payload, source_text):
             if value is False and not any(marker in lowered for marker in ("экстренных состояний нет", "экстренное состояние отсутствует", "неотложных состояний нет")):
                 raise ExtractionValidationError("Absent information is not a negative clinical fact.")
         elif key.startswith("event:"):
-            if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) or value not in quote:
-                raise ExtractionValidationError("Event date requires exact ISO evidence.")
+            from .medical_terms import dates_in_text
+            if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                raise ExtractionValidationError("Event date requires complete evidence.")
             try:
-                date.fromisoformat(value)
+                if date.fromisoformat(value) not in dates_in_text(quote):
+                    raise ValueError("Unsupported event date")
             except ValueError as exc:
                 raise ExtractionValidationError("Invalid event date.") from exc
         elif key.startswith("condition:"):
@@ -97,7 +104,8 @@ def _text(value, label, maximum=1000):
 
 
 def _supported_date(value, evidence, reference):
-    if value.isoformat() in evidence or value.strftime("%d.%m.%Y") in evidence:
+    from .medical_terms import dates_in_text
+    if value in dates_in_text(evidence):
         return True
     days = re.search(r"через\s+(\d{1,3})\s*(дн|день|дня|дней)", evidence, re.I)
     weeks = re.search(r"через\s+(\d{1,2})\s*недел", evidence, re.I)

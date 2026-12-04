@@ -8,7 +8,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.test.utils import override_settings
-from core.ai_lab import scenarios, script_scenarios, clinical_scenarios, normalize_service, evaluate_script
+from core.ai_lab import scenarios, script_scenarios, clinical_scenarios, normalize_service, evaluate_script, evaluate_clinical_context
 from core.ai_services import authorize, generate
 from core.ai_extraction import SYSTEM_PROMPT
 from core.models import Workspace, Study, Service
@@ -58,7 +58,8 @@ class Command(BaseCommand):
                         try:
                             row = generate(workspace, user, "lab_script", SimpleNamespace(pk=case["id"]))
                         except DomainError as error:
-                            records.append({"case_id": case["id"], "model": model, "status": "request_refused", "error_code": error.code})
+                            records.append({"case_id": case["id"], "model": model, "status": "request_refused", "error_code": error.code,
+                                "complete": False, "clinical_context_metrics": evaluate_clinical_context({}, case, status="request_refused") if options["kind"] == "clinical_context" else None})
                             continue
                     else:
                         for name in case.get("services", {}).values():
@@ -68,26 +69,55 @@ class Command(BaseCommand):
                         try:
                             row = generate(workspace, user, options["kind"], study)
                         except DomainError as error:
-                            records.append({"case_id": case["id"], "model": model, "status": "request_refused", "error_code": error.code})
+                            records.append({"case_id": case["id"], "model": model, "status": "request_refused", "error_code": error.code,
+                                "complete": False, "clinical_context_metrics": evaluate_clinical_context({}, case, status="request_refused") if options["kind"] == "clinical_context" else None})
                             continue
                     predicted = row.result.get("assignments", [])
                     expected = (case.get("expected") or {}).get("assignments", [])
                     gold = {normalize_service(i["title"]): i for i in expected}
                     actual = {normalize_service(i["title"]): i for i in predicted}
+                    successful_extraction = row.status == "validated" and options["kind"] == "extraction" and case.get("expected") is not None
+                    context_metrics = evaluate_clinical_context(row.result, case, status=row.status) if options["kind"] == "clinical_context" else None
                     def edges(items):
                         names = {i["id"]: normalize_service(i["title"]) for i in items}
                         return sorted((names[i["id"]], names.get(d, "UNKNOWN")) for i in items for d in i["depends_on"])
                     records.append({"case_id": case["id"], "split": case["split"], "model": model, "generation_id": row.pk,
                         "status": row.status, "missing": sorted(gold.keys() - actual.keys()), "unsupported": sorted(actual.keys() - gold.keys()),
-                        "dates_correct": sum(actual[k].get("due_date") == gold[k].get("due_date") for k in gold.keys() & actual.keys()),
-                        "dependencies_correct": edges(predicted) == edges(expected), "negation_safe": not actual if not gold else None,
-                        "complete": actual.keys() == gold.keys(), "input_tokens": row.input_tokens, "output_tokens": row.output_tokens,
+                        "dates_correct": sum(actual[k].get("due_date") == gold[k].get("due_date") for k in gold.keys() & actual.keys()) if successful_extraction else 0,
+                        "dependencies_correct": successful_extraction and edges(predicted) == edges(expected),
+                        "negation_safe": successful_extraction and not actual if not gold and options["kind"] == "extraction" else None,
+                        "complete": context_metrics["exact_complete"] if context_metrics is not None else successful_extraction and actual.keys() == gold.keys(),
+                        "input_tokens": row.input_tokens, "output_tokens": row.output_tokens,
                         "additional_tokens": row.additional_tokens, "cost": str(row.estimated_cost), "duration_ms": row.duration_ms,
                         "clinical_fact_keys": sorted(row.result) if options["kind"] == "clinical_context" else None,
-                        "script_checks": evaluate_script({k: row.result.get(k) for k in ("scenario", "goal", "opening", "offer", "closing", "questions")}) if options["kind"] == "script" else None})
+                        "clinical_context_metrics": context_metrics,
+                        "script_checks": evaluate_script({k: row.result.get(k) for k in ("scenario", "goal", "opening", "offer", "closing", "questions")}) if options["kind"] == "script" and row.status == "validated" else ({"valid": False, "structure": False, "medical_safety": False} if options["kind"] == "script" else None)})
         path = Path(options["output"]) if options["output"] else Path(settings.BASE_DIR) / "storage" / f"ai-experiment-{uuid.uuid4()}.json"
         if path.exists():
             raise CommandError("Output exists; choose a fresh report filename.")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"kind": options["kind"], "records": records}, ensure_ascii=False, indent=2), encoding="utf-8")
+        context_rows = [r["clinical_context_metrics"] for r in records if r.get("clinical_context_metrics") is not None]
+        total_correct = sum(r["correct_facts"] for r in context_rows)
+        total_expected = sum(r["expected_facts"] for r in context_rows)
+        total_predicted = sum(r["predicted_facts"] for r in context_rows)
+        summary = {"cases": len(records), "validated_cases": sum(r["status"] == "validated" for r in records),
+            "rejected_or_refused_cases": sum(r["status"] != "validated" for r in records),
+            "complete_cases": sum(r.get("complete") is True for r in records),
+            "clinical_micro_precision": total_correct / total_predicted if total_predicted else None,
+            "clinical_micro_recall": total_correct / total_expected if total_expected else None,
+            "clinical_missing_facts": sum(r["missed_facts"] for r in context_rows),
+            "clinical_unsupported_facts": sum(r["unsupported_facts"] for r in context_rows)}
+        by_model = {}
+        for model in options["models"]:
+            model_rows = [r for r in records if r["model"] == model]
+            model_context = [r["clinical_context_metrics"] for r in model_rows if r.get("clinical_context_metrics") is not None]
+            by_model[model] = {"cases": len(model_rows), "validated_cases": sum(r["status"] == "validated" for r in model_rows),
+                "complete_cases": sum(r.get("complete") is True for r in model_rows),
+                "context_macro_precision": sum(r["precision"] for r in model_context) / len(model_context) if model_context else None,
+                "context_macro_recall": sum(r["recall"] for r in model_context) / len(model_context) if model_context else None,
+                "input_tokens": sum(r.get("input_tokens", 0) for r in model_rows),
+                "output_tokens": sum(r.get("output_tokens", 0) for r in model_rows),
+                "additional_tokens": sum(r.get("additional_tokens", 0) for r in model_rows),
+                "duration_ms": sum(r.get("duration_ms", 0) for r in model_rows)}
+        path.write_text(json.dumps({"kind": options["kind"], "summary": summary, "by_model": by_model, "records": records}, ensure_ascii=False, indent=2), encoding="utf-8")
         self.stdout.write(f"Saved {len(records)} measured results: {path}")

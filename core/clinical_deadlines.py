@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from .clinical_models import ClinicalDeadlineProposal, ClinicalDeadlineRule, GuidelineDocument, MedicalReviewer
 from .exceptions import DomainError
+from .medical_terms import dates_in_text, parse_documented_date, verified_codes, equivalent_service
 
 
 def checksum(text):
@@ -50,30 +51,43 @@ def validate_context(context, source):
         if not isinstance(fact["value"], (str, bool, list)):
             raise DomainError("Неверный тип клинического факта.")
         value, quote = fact["value"], fact["quote"]
-        if isinstance(value, str) and (not value or value.casefold() not in quote.casefold()):
+        is_event = key.startswith("event:")
+        if is_event:
+            try:
+                normalized = parse_documented_date(value)
+                if normalized not in dates_in_text(quote):
+                    raise ValueError
+                value = normalized.isoformat()
+            except (TypeError, ValueError):
+                raise DomainError("Дата события не подтверждена источником.") from None
+        if isinstance(value, str) and not is_event and (not value or value.casefold() not in quote.casefold()):
             raise DomainError("Клиническое значение отсутствует в цитате.")
         if isinstance(value, list) and (not value or any(not isinstance(v, str) or not v or v.casefold() not in quote.casefold() for v in value)):
             raise DomainError("Клинические значения отсутствуют в цитате.")
         if type(value) is bool and key == "emergency" and value is True and not any(marker in quote.casefold() for marker in ("экстренн", "неотложн")):
             raise DomainError("Экстренный флаг не подтверждён источником.")
-        values[key] = fact["value"]
+        if key == "emergency" and value is False and not any(marker in quote.casefold() for marker in ("экстренных состояний нет", "экстренное состояние отсутствует", "неотложных состояний нет")):
+            raise DomainError("Плановый характер помощи требует явного подтверждения в источнике.")
+        values[key] = value
     return values
 
 
-def search_guidelines(workspace, query):
+def search_guidelines(workspace, query, diagnosis_codes=None):
     """Lexical RAG retrieval. Only expert-verified current local sources are retrievable."""
     qs = GuidelineDocument.objects.filter(workspace=workspace, current=True, expert_verified=True)
     terms = [t for t in query.split() if len(t) > 2][:12]
-    if not terms:
+    if not terms and not diagnosis_codes:
         return qs.none()
+    condition = Q()
+    for term in terms:
+        condition |= Q(source_text__icontains=term) | Q(title__icontains=term) | Q(rules__service_name__icontains=term)
+    for code in diagnosis_codes or []:
+        condition |= Q(icd_codes__icontains=code) | Q(rules__diagnosis_codes__icontains=code)
     if connection.vendor == "postgresql":
         from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
         vector = SearchVector("title", "source_text", config="russian")
-        return qs.annotate(rank=SearchRank(vector, SearchQuery(query, config="russian"))).filter(rank__gt=0).order_by("-rank")[:10]
-    condition = Q()
-    for term in terms:
-        condition |= Q(source_text__icontains=term) | Q(title__icontains=term)
-    return qs.filter(condition)[:10]
+        return qs.annotate(rank=SearchRank(vector, SearchQuery(query, config="russian"))).filter(condition | Q(rank__gt=0)).distinct().order_by("-rank")[:20]
+    return qs.filter(condition).distinct()[:20]
 
 
 def validate_rule(rule):
@@ -122,17 +136,40 @@ def determine_deadline(workspace, source, reference_date, assignment, context):
         evidence = assignment.get("date_quote")
         if not isinstance(evidence, str) or evidence not in assignment["quote"] or not _supported_date(deadline, evidence, reference_date):
             raise DomainError("Срок врача не подтверждён исходным текстом.")
+        routine_confirmed = facts.get("emergency") is False
         return {**result, "deadline_source": "physician", "reference_event": "conclusion", "reference_date": reference_date.isoformat(),
             "earliest_date": deadline.isoformat(), "latest_date": deadline.isoformat(), "evidence_quote": evidence,
-            "applicability_status": "physician_specified", "approval_status": "physician_specified"}, None
-    codes = facts.get("icd_codes")
-    if not isinstance(codes, list) or not codes:
-        result["missing_information"] = ["icd_codes"]
+            "applicability_status": "physician_specified" if routine_confirmed else "requires_clarification",
+            "missing_information": [] if routine_confirmed else ["emergency: подтвердите плановый характер помощи у медицинского специалиста"],
+            "approval_status": "physician_specified"}, None
+    if facts.get("emergency") is not False:
+        result["missing_information"] = ["emergency: подтвердите плановый характер помощи у медицинского специалиста"]
         return result, None
+    codes = facts.get("icd_codes")
+    documented_diagnoses = []
+    if isinstance(facts.get("primary_diagnosis"), str):
+        documented_diagnoses.append(facts["primary_diagnosis"])
+    if isinstance(facts.get("comorbid_diagnoses"), list):
+        documented_diagnoses.extend(facts["comorbid_diagnoses"])
+    if isinstance(codes, list) and codes:
+        conflicts = []
+        for diagnosis in documented_diagnoses:
+            mapped, _ = verified_codes(workspace, [diagnosis])
+            if mapped and not set(mapped).issubset({code.upper() for code in codes}):
+                conflicts.append("diagnosis_icd_conflict:" + diagnosis)
+        if conflicts:
+            result["missing_information"] = conflicts
+            return result, None
+    if not isinstance(codes, list) or not codes:
+        codes, issues = verified_codes(workspace, documented_diagnoses)
+        if not codes or issues:
+            result["missing_information"] = issues or ["icd_codes_or_verified_diagnosis_mapping"]
+            return result, None
     candidates, missing = [], set()
-    rules = ClinicalDeadlineRule.objects.filter(workspace=workspace, expert_verified=True, guideline__current=True, guideline__expert_verified=True).select_related("guideline")
+    evidence_ids = list(search_guidelines(workspace, str(assignment.get("title", "")), codes).values_list("id", flat=True))
+    rules = ClinicalDeadlineRule.objects.filter(workspace=workspace, guideline_id__in=evidence_ids, expert_verified=True, guideline__current=True, guideline__expert_verified=True).select_related("guideline")
     for rule in rules:
-        if rule.assignment_kind != assignment.get("kind") or rule.service_name.casefold() != str(assignment.get("title", "")).casefold():
+        if rule.assignment_kind != assignment.get("kind") or not equivalent_service(workspace, rule.service_name, str(assignment.get("title", ""))):
             continue
         if not set(codes).intersection(rule.diagnosis_codes):
             continue
@@ -150,7 +187,7 @@ def determine_deadline(workspace, source, reference_date, assignment, context):
         if any(facts[k] != v for k, v in rule.conditions.items()) or any(facts[k] == v for k, v in rule.exclusions.items()):
             continue
         try:
-            start = date.fromisoformat(facts[rule.reference_event])
+            start = parse_documented_date(facts[rule.reference_event])
             earliest = calendar_date(start, rule.minimum_interval, rule.unit)
             latest = calendar_date(start, rule.maximum_interval, rule.unit)
         except (TypeError, ValueError, OverflowError, DomainError):

@@ -21,11 +21,12 @@ class ClinicalDeadlineTests(TestCase):
         self.workspace = create_demo_workspace()
         self.user = get_user_model().objects.create_user("doctor", is_staff=True)
         MedicalReviewer.objects.create(workspace=self.workspace, user=self.user, verified=True, verification_reference="SYNTHETIC TEST credentials")
-        self.source = "Синтетический случай. Код Z00.0. взрослый. Событие 2026-01-31. Контрольная консультация. Стадия стабильная."
+        self.source = "Синтетический случай. Код Z00.0. взрослый. Событие 2026-01-31. Контрольная консультация. Стадия стабильная. Экстренных состояний нет."
         self.context = {"icd_codes": {"value": ["Z00.0"], "quote": "Код Z00.0."},
             "age_category": {"value": "взрослый", "quote": "взрослый."},
             "event": {"value": "2026-01-31", "quote": "Событие 2026-01-31."},
             "stage": {"value": "стабильная", "quote": "Стадия стабильная."}}
+        self.context["emergency"] = {"value": False, "quote": "Экстренных состояний нет."}
         self.assignment = {"id": "a", "title": "Контрольная консультация", "kind": "consultation", "quote": "Контрольная консультация.", "due_date": None}
         text = "СИНТЕТИЧЕСКАЯ ТЕСТОВАЯ ФИКСТУРА, НЕ КЛИНИЧЕСКАЯ РЕКОМЕНДАЦИЯ. Проверяемый интервал 1–2 месяца после события."
         self.doc = GuidelineDocument.objects.create(workspace=self.workspace, identifier="SYNTHETIC-TEST-ONLY", version="test-1", title="Синтетический тестовый документ", approval_year=2026,
@@ -84,6 +85,49 @@ class ClinicalDeadlineTests(TestCase):
     def test_multiple_codes_are_supported_but_do_not_override_conditions(self):
         c = {**self.context, "icd_codes": {"value": ["Z00.0", "Z00.1"], "quote": "Z00.0 Z00.1"}}
         self.assertEqual(self.result(source=self.source + " Z00.0 Z00.1", context=c)["deadline_source"], "clinical_guideline")
+
+    def test_text_diagnosis_is_coded_only_by_verified_workspace_mapping(self):
+        from core.terminology_models import MedicalTermMapping
+        label = "Синтетический термин наблюдения"
+        source = self.source + " Диагноз врача: " + label + "."
+        context = dict(self.context)
+        del context["icd_codes"]
+        context["primary_diagnosis"] = {"value":label, "quote":"Диагноз врача: " + label + "."}
+        self.assertEqual(self.result(source=source, context=context)["deadline_source"], "unknown")
+        MedicalTermMapping.objects.create(workspace=self.workspace, kind="diagnosis", term=label, canonical_term=label,
+            icd_code="Z00.0", source_reference="SYNTHETIC EXPERT MAPPING TEST", expert_verified=True, verified_by=self.user)
+        self.assertEqual(self.result(source=source, context=context)["deadline_source"], "clinical_guideline")
+
+    def test_verified_rule_is_retrieved_using_diagnosis_metadata(self):
+        self.doc.title = "Нейтральный заголовок тестовой фикстуры"
+        self.doc.save(update_fields=["title"])
+        retrieved = search_guidelines(self.workspace, "неизвестный термин", ["Z00.0"])
+        self.assertEqual({doc.pk for doc in retrieved}, {self.doc.pk})
+
+    def test_explicit_code_conflict_with_reviewed_diagnosis_mapping_requires_clarification(self):
+        from core.terminology_models import MedicalTermMapping
+        label = "Синтетический термин с другим кодом"
+        source = self.source + " Диагноз врача: " + label + "."
+        context = {**self.context, "primary_diagnosis": {"value":label, "quote":"Диагноз врача: " + label + "."}}
+        MedicalTermMapping.objects.create(workspace=self.workspace, kind="diagnosis", term=label, canonical_term=label,
+            icd_code="Z00.1", source_reference="SYNTHETIC CONFLICT TEST", expert_verified=True, verified_by=self.user)
+        result = self.result(source=source, context=context)
+        self.assertEqual(result["deadline_source"], "unknown")
+        self.assertEqual(result["applicability_status"], "requires_clarification")
+        self.assertIn("diagnosis_icd_conflict", result["missing_information"][0])
+
+    def test_unmapped_diagnosis_does_not_override_explicit_documented_code(self):
+        label = "Синтетический термин без справочника"
+        source = self.source + " Диагноз врача: " + label + "."
+        context = {**self.context, "primary_diagnosis": {"value":label, "quote":"Диагноз врача: " + label + "."}}
+        self.assertEqual(self.result(source=source, context=context)["deadline_source"], "clinical_guideline")
+
+    def test_unknown_emergency_blocks_missing_deadline_rule(self):
+        context = dict(self.context)
+        del context["emergency"]
+        result = self.result(context=context)
+        self.assertEqual(result["deadline_source"], "unknown")
+        self.assertIn("emergency", result["missing_information"][0])
 
     def test_conflicting_rules_require_clarification(self):
         self.rule.pk = None

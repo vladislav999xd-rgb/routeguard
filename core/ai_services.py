@@ -59,6 +59,10 @@ def synthetic_source(study):
     from .demo import SCENARIOS, STANDARD_CONCLUSION
     expected = {f"DEMO-{s['code']}-STUDY": s.get("conclusion", STANDARD_CONCLUSION) for s in SCENARIOS}
     expected[f"AI-DEMO-{study.patient_id}"] = synthetic_conclusion()
+    from .synthetic_conclusions import CATALOG
+    for case in CATALOG:
+        if study.uid == f"AI-CATALOG-v{case.version}-{case.id}-{study.patient_id}" and study.study_date == case.reference_date:
+            expected[study.uid] = case.source
     if study.uid.startswith("AI-LAB-"):
         from .ai_lab import scenarios, clinical_scenarios
         for case in scenarios() + clinical_scenarios():
@@ -75,7 +79,7 @@ def synthetic_conclusion():
 
 
 @transaction.atomic
-def create_synthetic_study(workspace, patient_id):
+def create_synthetic_study(workspace, patient_id, case_id=None):
     """Fixed server-authored source, never arbitrary medical input; idempotent per patient."""
     from .models import Patient
     if workspace.kind != Workspace.Kind.DEMO:
@@ -83,11 +87,15 @@ def create_synthetic_study(workspace, patient_id):
     patient = Patient.objects.select_for_update().filter(pk=patient_id, workspace=workspace).first()
     if patient is None:
         raise DomainError("Пациент не найден.", status_code=404)
-    for name in ("Консультация по результатам", "Контрольное исследование"):
+    for name in ("Консультация по результатам", "Контрольное исследование", "Повторный приём"):
         Service.objects.get_or_create(workspace=workspace, name=name)
-    study, _ = Study.objects.get_or_create(workspace=workspace, uid=f"AI-DEMO-{patient.pk}", defaults={
-        "patient": patient, "study_type": "Синтетическое заключение для ИИ", "study_date": workspace.demo_date,
-        "conclusion": synthetic_conclusion()})
+    from .synthetic_conclusions import catalog_case
+    case = catalog_case(case_id) if case_id is not None else None
+    if case_id is not None and case is None:
+        raise DomainError("Выберите заключение из закрытого синтетического каталога.")
+    study, _ = Study.objects.get_or_create(workspace=workspace, uid=f"AI-CATALOG-v{case.version}-{case.id}-{patient.pk}" if case else f"AI-DEMO-{patient.pk}", defaults={
+        "patient": patient, "study_type": case.title if case else "Синтетическое заключение для ИИ", "study_date": case.reference_date if case else workspace.demo_date,
+        "conclusion": case.source if case else synthetic_conclusion()})
     synthetic_source(study)
     return study
 
@@ -129,7 +137,9 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         model = settings.AI_SCRIPT_MODEL
     elif kind == "clinical_context":
         from .ai_extraction import CLINICAL_CONTEXT_PROMPT
-        context = {"source_text": obj.conclusion, "reference_date": obj.study_date.isoformat()}
+        from .clinical_models import ClinicalDeadlineRule
+        event_keys = sorted(set(ClinicalDeadlineRule.objects.filter(workspace=workspace, expert_verified=True, guideline__current=True, guideline__expert_verified=True).values_list("reference_event", flat=True)))
+        context = {"source_text": obj.conclusion, "reference_date": obj.study_date.isoformat(), "documented_event_keys": event_keys}
         system = CLINICAL_CONTEXT_PROMPT
         model = settings.AI_EXTRACTION_MODEL
     else:

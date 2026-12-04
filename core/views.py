@@ -41,11 +41,14 @@ def spa(request):
 
 def session_payload(request, workspace):
     membership = Membership.objects.filter(user=request.user, workspace=workspace).first() if request.user.is_authenticated else None
+    from .clinical_models import MedicalReviewer
+    medical = bool(membership and MedicalReviewer.objects.filter(workspace=workspace, user=request.user, verified=True).exclude(verification_reference="").exists())
     return {
         "authenticated": request.user.is_authenticated,
         "user": {"username": request.user.username, "name": request.user.get_full_name() or request.user.username} if request.user.is_authenticated else None,
         "workspace": {"id": str(workspace.id), "name": workspace.name, "kind": workspace.kind, "demo_date": workspace.demo_date, "expires_at": workspace.expires_at} if workspace else None,
         "role": membership.role if membership else ("demo" if workspace else None),
+        "capabilities": {"medical_review": medical, "knowledge": bool(medical or (membership and request.user.is_staff and membership.role == Membership.Role.ADMIN))},
     }
 
 

@@ -55,8 +55,18 @@ def synthetic_study(request, patient_id):
     from .ai_services import create_synthetic_study
     workspace = get_workspace(request)
     authorize(workspace, request.user)
-    study = create_synthetic_study(workspace, patient_id)
+    if set(request.data) - {"case_id"}:
+        raise DomainError("Разрешён только выбор встроенного заключения.")
+    study = create_synthetic_study(workspace, patient_id, request.data.get("case_id"))
     return Response({"id": study.id, "conclusion": study.conclusion, "patient_id": study.patient_id})
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def synthetic_catalog(request):
+    from .synthetic_conclusions import public_catalog
+    authorize(get_workspace(request), request.user)
+    return Response({"results": public_catalog()})
 
 
 @api_view(["POST"])

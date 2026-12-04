@@ -2,9 +2,19 @@ from django.urls import path
 
 from . import views
 from . import ai_views
+from . import knowledge_views
 
 urlpatterns = [
+    path("ai/knowledge/", knowledge_views.index),
+    path("ai/knowledge/terms/", knowledge_views.terms),
+    path("ai/knowledge/terms/<int:term_id>/approve/", knowledge_views.approve_term),
+    path("ai/knowledge/documents/<int:document_id>/", knowledge_views.detail),
+    path("ai/knowledge/documents/<int:document_id>/rules/", knowledge_views.draft_rule),
+    path("ai/knowledge/documents/<int:document_id>/approve/", knowledge_views.approve_document),
+    path("ai/knowledge/documents/<int:document_id>/deactivate/", knowledge_views.deactivate),
+    path("ai/knowledge/rules/<int:rule_id>/approve/", knowledge_views.approve_rule),
     path("ai/", ai_views.overview),
+    path("ai/catalog/", ai_views.synthetic_catalog),
     path("ai/probe/", ai_views.probe),
     path("ai/study/<int:study_id>/clinical-context/", ai_views.clinical_context),
     path("ai/generations/<int:generation_id>/deadlines/", ai_views.propose_deadlines),

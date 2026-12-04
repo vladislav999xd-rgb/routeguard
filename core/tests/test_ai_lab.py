@@ -1,5 +1,6 @@
 from django.test import SimpleTestCase
-from core.ai_lab import scenarios, normalize_service, script_scenarios, evaluate_script
+from core.ai_lab import scenarios, normalize_service, script_scenarios, evaluate_script, clinical_scenarios, evaluate_clinical_context
+from core.ai_extraction import validate_clinical_context
 from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
 from core.demo import create_demo_workspace
@@ -9,6 +10,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from django.core.management import call_command
 from io import StringIO
+from tempfile import TemporaryDirectory
+from pathlib import Path
+import json
+from copy import deepcopy
 
 
 class LabTests(SimpleTestCase):
@@ -26,8 +31,81 @@ class LabTests(SimpleTestCase):
         self.assertGreater(len(script_scenarios()), 30)
         self.assertFalse(evaluate_script({"opening": "Назначьте препарат"})["valid"])
 
+    def test_clinical_gold_values_and_evidence_are_valid_and_disjoint(self):
+        cases = clinical_scenarios()
+        for case in cases:
+            validate_clinical_context(case["expected_context"], case["source"])
+            score = evaluate_clinical_context(case["expected_context"], case)
+            self.assertTrue(score["exact_complete"], case["id"])
+            self.assertEqual(score["precision"], 1)
+            self.assertEqual(score["recall"], 1)
+        development = {c["source"] for c in cases if c["split"] == "development"}
+        control = {c["source"] for c in cases if c["split"] == "control"}
+        self.assertFalse(development & control)
+        self.assertTrue(any("event:observation_start" in c["expected_context"] for c in cases))
+        self.assertTrue(any("condition:follow_up" in c["expected_context"] for c in cases))
+
+    def test_rejected_empty_gold_never_gets_success_credit(self):
+        case = next(c for c in clinical_scenarios() if not c["expected_context"])
+        for status in ("rejected", "pending", "request_refused", "provider_unavailable"):
+            score = evaluate_clinical_context({}, case, status=status)
+            self.assertFalse(score["exact_complete"])
+            self.assertFalse(score["evidence_valid"])
+            self.assertEqual(score["precision"], 0)
+            self.assertEqual(score["recall"], 0)
+
+    def test_same_field_names_with_wrong_diagnosis_code_condition_or_event_are_not_correct(self):
+        for key in ("primary_diagnosis", "icd_codes", "condition:follow_up", "event:observation_start"):
+            case = next(c for c in clinical_scenarios() if key in c["expected_context"])
+            wrong = deepcopy(case["expected_context"])
+            wrong[key]["value"] = ["Z99.9"] if key == "icd_codes" else "2020-01-01" if key.startswith("event:") else "НЕПОДТВЕРЖДЁННОЕ ЗНАЧЕНИЕ"
+            score = evaluate_clinical_context(wrong, case)
+            self.assertFalse(score["exact_complete"], key)
+            self.assertEqual(score["correct_facts"], 0)
+
+    def test_partial_comorbidity_list_is_not_complete(self):
+        case = next(c for c in clinical_scenarios() if c["category"] == "comorbidities")
+        payload = deepcopy(case["expected_context"])
+        payload["icd_codes"]["value"] = ["I10"]
+        score = evaluate_clinical_context(payload, case)
+        self.assertTrue(score["validated"])
+        self.assertFalse(score["exact_complete"])
+        self.assertEqual(score["missed_facts"], 2)
+
+    def test_values_from_unannotated_evidence_do_not_get_full_credit(self):
+        case = next(c for c in clinical_scenarios() if c["category"] == "physician_absolute")
+        payload = deepcopy(case["expected_context"])
+        payload["primary_diagnosis"]["quote"] = "артериальная гипертензия"
+        score = evaluate_clinical_context(payload, case)
+        self.assertTrue(score["validated"])
+        self.assertFalse(score["exact_complete"])
+        self.assertEqual(score["missed_facts"], 1)
+
 
 class ScriptExperimentTests(TestCase):
+    @override_settings(AI_ENABLED=True, AI_MODEL="mock", AI_PROJECT_TOKEN_BUDGET=100000000,
+        AI_DAILY_TOKEN_BUDGET=100000000)
+    @patch("core.management.commands.compare_ai_models.generate")
+    def test_comparison_does_not_score_rejected_empty_replies_as_correct(self, transport):
+        workspace = create_demo_workspace()
+        user = get_user_model().objects.create_user("rejected-lab", is_staff=True)
+        Membership.objects.create(workspace=workspace, user=user, role="admin")
+        transport.return_value = SimpleNamespace(pk=9, status="rejected", result={}, input_tokens=0,
+            output_tokens=0, additional_tokens=0, estimated_cost=0, duration_ms=1)
+        with TemporaryDirectory() as directory:
+            for kind in ("extraction", "clinical_context", "script"):
+                path = Path(directory) / f"{kind}.json"
+                call_command("compare_ai_models", workspace=str(workspace.pk), username=user.username,
+                    models=["mock"], kind=kind, split="all", execute=True, approve_expenses=True,
+                    output=str(path), stdout=StringIO())
+                report = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(report["summary"]["complete_cases"], 0)
+                self.assertTrue(all(not r["complete"] for r in report["records"]))
+                if kind == "clinical_context":
+                    self.assertTrue(all(r["clinical_context_metrics"]["precision"] == 0 for r in report["records"]))
+                if kind == "script":
+                    self.assertTrue(all(not r["script_checks"]["valid"] for r in report["records"]))
+
     @override_settings(AI_ENABLED=False, AI_MODEL="mock")
     @patch("core.ai_services.LLMClient.generate_json")
     def test_comparison_estimates_all_domains_without_network(self, transport):
