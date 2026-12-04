@@ -783,3 +783,7 @@ select, input, textarea { padding: 10px 12px; color: var(--text); background: wh
   .route-context-strip { grid-template-columns: 1fr; gap: 12px; }
   .document-upload > div { grid-template-columns: 1fr; }
 }
+/* Explicit AI actions reuse the existing Graphite & Sage panels. */
+.ai-action { display: grid; gap: 12px; }
+.ai-action .button { width: 100%; }
+.ai-status dd { overflow-wrap: anywhere; }

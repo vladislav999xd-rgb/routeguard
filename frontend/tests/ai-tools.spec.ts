@@ -1,0 +1,41 @@
+import { expect, test } from '@playwright/test'
+
+test('authorized synthetic AI workflow uses explicit actions and reviewed drafts', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'The mocked authorized workflow runs once.')
+  const writes: string[] = []
+  const source = 'Повторный приём через 14 дней.'
+  const assistant = { scenario: 'Повторная запись', goal: 'Помочь записаться', opening: 'Здравствуйте.', questions: ['Удобно говорить?'], offer: 'Предложить время', closing: 'До свидания.', disclaimer: 'Организационный сценарий', source: 'template', review_required: false, next_task: null }
+  const assignment = { id: 'a1', title: 'Повторный приём', kind: 'follow_up', service_id: 1, quote: source, due_date: '2026-12-18', date_quote: 'через 14 дней', depends_on: [], dependency_quote: null, condition: null }
+  const route = { id: 1, patient_id: 1, patient_code: 'P001', patient_name: 'Тестовый Пациент', study_id: 1, study_type: 'Демонстрация', study_date: '2026-12-04', status: 'active', status_label: 'В работе', due_date: '2026-12-18', assignee: null, assignee_name: null, next_step: null, priority: {level: 'low', label:'Планово', score:0, reason:'Плановый срок'}, steps: [], tasks: [], events: [], comments: [], contacts: [], conclusion: source, call_assistant: assistant }
+  await page.route('**/api/**', async (request) => {
+    const path = new URL(request.request().url()).pathname
+    if (request.request().method() === 'POST') writes.push(path)
+    let data: unknown = {}
+    if (path === '/api/session/') data = { authenticated: true, user: {username:'demo',name:'Демонстратор'}, role:'admin', workspace:{id:'demo',kind:'demo',name:'Выставка',demo_date:'2026-12-04',expires_at:null} }
+    else if (path === '/api/patients/1/') data = {id:1,code:'P001',full_name:'Тестовый Пациент',birth_date:'1990-01-01',current_route:route,routes:[route]}
+    else if (path === '/api/routes/1/') data = route
+    else if (path === '/api/employees/' || path === '/api/route-plans/') data = []
+    else if (path === '/api/ai/') data = {enabled:true,provider:'test',model:'test-only',budget:1000,used_tokens:0,reserved_tokens:0,services:[{id:1,name:'Повторный приём'}],connection:{configured:true},history:[]}
+    else if (path === '/api/ai/patient/1/study/') data = {id:2,conclusion:source}
+    else if (path === '/api/ai/study/2/extract/') data = {id:10,status:'validated',result:{assignments:[assignment],clarifications:[]}}
+    else if (path === '/api/ai/generations/10/review/') { expect(request.request().postDataJSON().confirmed).toBe(true); data = {route_id:2,status:'draft'} }
+    else if (path === '/api/ai/route/1/script/') data = {id:11,status:'validated',result:{...assistant,source:'provider_draft',opening:'Здравствуйте. Это проверяемый черновик.'}}
+    await request.fulfill({ json: data })
+  })
+  await page.goto('/app/settings')
+  await expect(page.getByRole('heading', {name:'Искусственный интеллект'})).toBeVisible()
+  expect(writes).toEqual([])
+  await page.goto('/app/patients/1')
+  await expect(page.getByRole('heading', {name:'Маршрут из синтетического заключения'})).toBeVisible()
+  expect(writes).toEqual([])
+  await page.getByRole('button', {name:'Подготовить черновик ИИ',exact:true}).click()
+  await expect(page.getByText('Здравствуйте. Это проверяемый черновик.')).toBeVisible()
+  await page.getByRole('button', {name:'Подготовить синтетическое заключение'}).click()
+  const analysis = page.locator('section.panel').filter({has:page.getByRole('heading',{name:'Разбор синтетического заключения'})}).first()
+  await analysis.getByRole('button',{name:'Извлечь назначения'}).click()
+  await expect(analysis.getByRole('button',{name:'Создать проверенный черновик маршрута'})).toBeDisabled()
+  await analysis.getByLabel('Я проверил назначения, цитаты, сроки и зависимости').check()
+  await analysis.getByRole('button',{name:'Создать проверенный черновик маршрута'}).click()
+  await expect(analysis.getByRole('link',{name:'Открыть черновик маршрута'})).toHaveAttribute('href','/app/routes/2')
+  expect(writes).toEqual(['/api/ai/route/1/script/','/api/ai/patient/1/study/','/api/ai/study/2/extract/','/api/ai/generations/10/review/'])
+})

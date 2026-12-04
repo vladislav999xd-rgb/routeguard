@@ -56,6 +56,7 @@ import {
 } from 'lucide-react'
 import { api, formatDate, post, Session } from './api'
 import LandingExperience from './landing/LandingExperience'
+import { AiExtractionAction, AiScriptAction, AiSettings, AiStudyWorkflow, canUseAi } from './AiTools'
 
 const AnalyticsPage = lazy(() => import('./AnalyticsPage'))
 
@@ -535,6 +536,7 @@ function PatientCreatePage() {
 }
 
 function PatientPage() {
+  const { session } = useSession()
   const { id } = useParams()
   const location = useLocation()
   const [params, setParams] = useSearchParams()
@@ -556,6 +558,7 @@ function PatientPage() {
       <div>{routes.map((route) => <button className={route.id === selectedRouteId ? 'active' : ''} onClick={() => selectRoute(route.id)} key={route.id}><span>{route.study_type}</span><small>{route.status_label} · {formatDate(route.due_date)}</small></button>)}</div>
       <CreateRouteControl patientId={patient.id} hasRoutes={routes.length > 0} onCreated={(routeId) => { reload(); selectRoute(routeId) }} />
     </div>
+    {canUseAi(session) && <AiStudyWorkflow key={patient.id} patientId={patient.id} />}
     {selectedRouteId ? <PatientRouteWorkspace routeId={selectedRouteId} onPatientReload={reload} /> : <section className="panel patient-no-route"><RouteIcon /><h2>У пациента пока нет маршрута</h2><p>В деморежиме можно выбрать только заранее утверждённый синтетический план.</p></section>}
   </>
 }
@@ -577,6 +580,7 @@ function CreateRouteControl({ patientId, hasRoutes, onCreated }: { patientId: nu
 }
 
 function PatientRouteWorkspace({ routeId, onPatientReload }: { routeId: number; onPatientReload: () => void }) {
+  const { session } = useSession()
   const { data: route, error, reload } = useLoad<RouteDetail>(() => api(`/routes/${routeId}/`), [routeId])
   const { data: employees } = useLoad<Employee[]>(() => api('/employees/'))
   const [message, setMessage] = useState('')
@@ -595,12 +599,14 @@ function PatientRouteWorkspace({ routeId, onPatientReload }: { routeId: number; 
     <div className="detail-grid patient-workspace-grid"><div className="detail-main">
       <section className="panel"><PanelHead title="Маршрут пациента" />{route.status === 'draft' && <button disabled={busy} className="button primary" onClick={() => act(() => post(`/routes/${route.id}/confirm/`), 'Маршрут подтверждён')}>Подтвердить маршрут</button>}<div className="timeline">{route.steps.map((step, index) => <StepCard key={step.id} step={step} index={index} routeStatus={route.status} isCurrent={index === currentStepIndex} onDone={() => act(() => post(`/steps/${step.id}/complete/`), 'Шаг выполнен')} onDocument={() => act(() => post(`/steps/${step.id}/documents/`, { label: 'Синтетическое подтверждение' }), 'Подтверждение добавлено')} onBook={() => { reload(); onPatientReload() }} />)}</div></section>
       <div className="patient-secondary-sections">
+        {canUseAi(session) && <AiExtractionAction key={route.study_id} studyId={route.study_id} source={route.conclusion} />}
         <CollapsibleCard label="Документы" meta={`${route.steps.reduce((total, step) => total + step.documents.length, 0)} файлов`}><DocumentsPanel route={route} onSaved={reload} /></CollapsibleCard>
         <CollapsibleCard label="Заключение специалиста" meta="Синтетические данные"><section className="panel"><PanelHead title="Заключение специалиста" /><div className="clinical-note"><ShieldCheck /><p>{route.conclusion}</p></div><small className="muted">МедМаршрут не интерпретирует заключение и не формирует назначения.</small></section></CollapsibleCard>
         <CollapsibleCard label="Контакты" meta={`${route.contacts.length} записей`}><ContactHistory contacts={route.contacts} /></CollapsibleCard>
         <CollapsibleCard label="История действий" meta={`${route.events.length} событий`}><section className="panel"><PanelHead title="История действий" /><div className="history">{route.events.map((event) => <div key={event.id}><i /><div><b>{event.message}</b><span>{event.author} · {formatDate(event.occurred_at, true)}</span></div></div>)}</div></section></CollapsibleCard>
       </div>
     </div><aside className="detail-side">
+      {canUseAi(session) && <section className="panel"><h2>ИИ-помощник</h2><AiScriptAction key={route.id} routeId={route.id} /></section>}
       <section className="panel sticky"><div className="assistant-title"><span><PhoneCall /></span><div><small>Помощник координатора</small><h2>{route.call_assistant.scenario}</h2></div></div><span className={`assistant-source ${route.call_assistant.source}`}>{route.call_assistant.review_required ? 'Черновик ИИ · требуется проверка' : 'Проверенный шаблонный сценарий'}</span><p><b>Причина контакта:</b> {route.call_assistant.goal}</p>{route.call_assistant.next_task && <div className="assistant-next-task"><Clock3 /><span><small>Следующая задача</small><b>{route.call_assistant.next_task.title}</b><time>{formatDate(route.call_assistant.next_task.due_at, true)}</time></span></div>}<div className="script"><small>Начало разговора</small><p>{route.call_assistant.opening}</p><small>Уточнить</small><ul>{route.call_assistant.questions.map((question) => <li key={question}>{question}</li>)}</ul><small>Предложение</small><p>{route.call_assistant.offer}</p></div><CallResult routeId={route.id} onSaved={reload} /><p className="disclaimer">{route.call_assistant.disclaimer}</p></section>
       <section className="panel"><h2>Ответственный</h2><select value={route.assignee ?? ''} onChange={(event) => act(() => post(`/routes/${route.id}/assign/`, { employee_id: Number(event.target.value) }), 'Ответственный назначен')}><option value="">Не назначен</option>{employees?.map((employee) => <option key={employee.id} value={employee.id}>{employee.full_name}</option>)}</select></section>
       <CollapsibleCard label="Добавить комментарий"><section className="panel"><PanelHead title="Комментарий" /><CommentForm routeId={route.id} onSaved={reload} /></section></CollapsibleCard>
@@ -776,10 +782,11 @@ function LoginForm({ onSuccess }: { onSuccess?: () => void }) {
 function SettingsPage() {
   const { session, refresh } = useSession()
   const [notice, setNotice] = useState('')
+  const aiPanel = canUseAi(session) ? <AiSettings /> : null
   const perform = async (fn: () => Promise<unknown>, text: string) => {
     try { await fn(); await refresh(); setNotice(text) } catch (reason) { setNotice((reason as Error).message) }
   }
-  return <><PageHead eyebrow="Рабочее пространство" title="Настройки" text="Управление демосессией и вход в постоянный контур." />{notice && <div className="notice">{notice}</div>}<div className="settings-grid"><section className="panel"><h2>Текущая сессия</h2><dl><div><dt>Пространство</dt><dd>{session?.workspace?.name}</dd></div><div><dt>Режим</dt><dd>{session?.workspace?.kind === 'demo' ? 'Гостевой деморежим' : 'Постоянный'}</dd></div><div><dt>Условная дата</dt><dd>{formatDate(session?.workspace?.demo_date)}</dd></div></dl>{session?.workspace?.kind === 'demo' && <div className="settings-actions"><button className="button secondary" onClick={() => perform(() => post('/demo/advance/', { days: 1 }), 'Демодата изменена')}>+1 день</button><button className="button ghost danger" onClick={() => perform(() => post('/demo/reset/'), 'Демоданные восстановлены')}>Сбросить демо</button></div>}</section><section className="panel"><h2>Вход сотрудника</h2><p className="muted">Постоянное рабочее пространство не смешивается с гостевыми демоданными.</p><LoginForm /></section></div></>
+  return <><PageHead eyebrow="Рабочее пространство" title="Настройки" text="Управление демосессией и вход в постоянный контур." />{notice && <div className="notice">{notice}</div>}<div className="settings-grid"><section className="panel"><h2>Текущая сессия</h2><dl><div><dt>Пространство</dt><dd>{session?.workspace?.name}</dd></div><div><dt>Режим</dt><dd>{session?.workspace?.kind === 'demo' ? 'Гостевой деморежим' : 'Постоянный'}</dd></div><div><dt>Условная дата</dt><dd>{formatDate(session?.workspace?.demo_date)}</dd></div></dl>{session?.workspace?.kind === 'demo' && <div className="settings-actions"><button className="button secondary" onClick={() => perform(() => post('/demo/advance/', { days: 1 }), 'Демодата изменена')}>+1 день</button><button className="button ghost danger" onClick={() => perform(() => post('/demo/reset/'), 'Демоданные восстановлены')}>Сбросить демо</button></div>}</section><section className="panel"><h2>Вход сотрудника</h2><p className="muted">Постоянное рабочее пространство не смешивается с гостевыми демоданными.</p><LoginForm /></section>{aiPanel}</div></>
 }
 
 function AccessScreen() {
