@@ -171,7 +171,30 @@ def create_approved_demo_route(workspace: Workspace, patient_id: int, plan_id: s
             confirmation_required=step_plan["confirmation_required"],
         )
         audit(workspace, route, "step_added", f"Добавлен утверждённый этап: {step.title}", author_name(workspace, user))
+    monitor_after_write(workspace, route)
     return route
+
+
+def executable_steps(route: Route) -> list[RouteStep]:
+    """Return unfinished steps whose explicit (or legacy ordered) prerequisites are done."""
+    steps = list(route.steps.all())
+    result = []
+    for step in steps:
+        if step.status in {RouteStep.Status.COMPLETED, RouteStep.Status.CANCELLED}:
+            continue
+        predecessors = [prior for prior in steps if prior.required and (
+            prior.sequence < step.sequence if step.predecessor_sequences is None
+            else prior.sequence in step.predecessor_sequences
+        )]
+        if all(prior.status == RouteStep.Status.COMPLETED for prior in predecessors):
+            result.append(step)
+    return result
+
+
+def monitor_after_write(workspace, route):
+    # Import locally: monitor reuses the service layer, never a GET hook or a signal.
+    from .ai_monitor import monitor_route
+    monitor_route(workspace, route.pk)
 
 
 def priority_info(route: Route) -> dict:
@@ -186,16 +209,20 @@ def priority_info(route: Route) -> dict:
         )
     if route.status == Route.Status.COMPLETED:
         return {"score": 0, "level": "done", "label": "Завершён", "reason": "Все обязательные шаги выполнены"}
-    if route.due_date < today or route.attention_reason == Route.Attention.OVERDUE:
-        return {"score": 100, "level": "critical", "label": "Срочно", "reason": "Организационный срок уже истёк"}
+    next_step = min(executable_steps(route), key=lambda step: (step.due_date, step.sequence), default=None)
+    deadline = next_step.due_date if next_step else route.due_date
+    if deadline < today:
+        reason = f"Истёк срок доступного этапа: {next_step.title}" if next_step else "Организационный срок уже истёк"
+        return {"score": 100, "level": "critical", "label": "Срочно", "reason": reason}
     if open_task_today:
         return {"score": 90, "level": "critical", "label": "Сегодня", "reason": "Есть задача со сроком сегодня или раньше"}
     if route.attention_reason in {Route.Attention.MISSED, Route.Attention.CANCELLED}:
         return {"score": 80, "level": "high", "label": "Высокий", "reason": "Нужна повторная запись после отмены или неявки"}
     if route.attention_reason in {Route.Attention.NO_SLOT, Route.Attention.NO_ASSIGNEE, Route.Attention.NO_DOCUMENT}:
         return {"score": 65, "level": "high", "label": "Высокий", "reason": route.get_attention_reason_display()}
-    if route.due_date <= today + timezone.timedelta(days=1) or route.attention_reason == Route.Attention.DUE_SOON:
-        return {"score": 50, "level": "medium", "label": "Скоро", "reason": "Срок наступает сегодня или завтра"}
+    if deadline <= today + timezone.timedelta(days=1):
+        reason = f"Срок доступного этапа наступает сегодня или завтра: {next_step.title}" if next_step else "Срок наступает сегодня или завтра"
+        return {"score": 50, "level": "medium", "label": "Скоро", "reason": reason}
     return {"score": 20, "level": "normal", "label": "Планово", "reason": "Маршрут идёт по плану"}
 
 
@@ -220,8 +247,8 @@ def patient_operational_info(patient: Patient) -> dict:
     unfinished_steps = [
         step
         for route in active_routes
-        for step in route.steps.all()
-        if step.required and step.status != RouteStep.Status.COMPLETED
+        for step in executable_steps(route)
+        if step.required
     ]
     next_step = min(
         unfinished_steps,
@@ -362,6 +389,7 @@ def recalculate_route(route: Route) -> Route:
             status=Task.Status.OPEN,
         ).update(status=Task.Status.DONE, completed_at=timezone.now())
         audit(route.workspace, route, "route_completed", "Все обязательные шаги выполнены, маршрут завершён", "RouteGuard")
+    monitor_after_write(route.workspace, route)
     return route
 
 
@@ -374,6 +402,7 @@ def confirm_route(workspace, route_id, user):
     route.attention_reason = ""
     route.save(update_fields=["status", "attention_reason"])
     audit(workspace, route, "route_confirmed", "Маршрут подтверждён", author_name(workspace, user))
+    monitor_after_write(workspace, route)
     return route
 
 
@@ -387,6 +416,7 @@ def assign_route(workspace, route_id, employee, user):
         route.attention_reason = ""
     route.save(update_fields=["assignee", "attention_reason"])
     audit(workspace, route, "assignee_changed", f"Назначен ответственный: {employee.full_name}", author_name(workspace, user))
+    monitor_after_write(workspace, route)
     return route
 
 
@@ -421,8 +451,8 @@ def book_slot(workspace, step_id, slot_id, user, idempotency_key=""):
     if route.attention_reason in {Route.Attention.NO_SLOT, Route.Attention.CANCELLED, Route.Attention.MISSED, Route.Attention.NO_CONFIRMATION}:
         route.attention_reason = ""
         route.save(update_fields=["attention_reason"])
-    _finish_open_tasks(workspace, route, Task.Kind.FOLLOW_UP)
     audit(workspace, route, "appointment_booked", f"Запись создана на {timezone.localtime(slot.starts_at):%d.%m.%Y %H:%M}", author_name(workspace, user))
+    monitor_after_write(workspace, route)
     response = {"appointment_id": appointment.id}
     if idempotency_key:
         try:
@@ -542,4 +572,5 @@ def save_contact(workspace, route_id, outcome, note, callback_at, user, idempote
     audit(workspace, route, "contact_saved", f"Результат звонка: {result.get_outcome_display()}", author_name(workspace, user))
     if idempotency_key:
         ActionKey.objects.create(workspace=workspace, action=action, key=idempotency_key, response={"contact_id": result.id})
+    monitor_after_write(workspace, route)
     return result

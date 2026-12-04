@@ -7,6 +7,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from django.db.models import Q
 
 from .ai_assistant import build_provider_context, validate_provider_draft
 from .call_assistant import build_call_assistant
@@ -17,17 +18,53 @@ from .models import AIBudget, AIGeneration, AIWorkspaceSettings, Membership, Rou
 from .services import audit
 
 
-def authorize(workspace, user):
+def authorize(workspace, user, *, allow_expired=False):
     if not user.is_authenticated or not user.is_staff or workspace.kind != Workspace.Kind.DEMO:
         raise DomainError("ИИ доступен только авторизованному демонстратору на синтетических данных.", status_code=403)
     if not Membership.objects.filter(workspace=workspace, user=user, role=Membership.Role.ADMIN).exists():
         raise DomainError("Требуется роль администратора демонстрации.", status_code=403)
+    if not allow_expired and workspace.expires_at and workspace.expires_at <= timezone.now():
+        raise DomainError("Срок демонстрационного пространства истёк.", code="workspace_expired", status_code=403)
+
+
+def _day_name(day=None):
+    return "day:" + (day or timezone.localdate()).isoformat()
+
+
+def _locked_budgets(day=None):
+    names = ["project", _day_name(day)]
+    for name in sorted(names):
+        AIBudget.objects.get_or_create(name=name)
+    rows = {r.name: r for r in AIBudget.objects.select_for_update().filter(name__in=names).order_by("name")}
+    return rows["project"], rows[names[1]]
+
+
+def _price(tokens, name):
+    value = getattr(settings, name, getattr(settings, "AI_TOKEN_PRICE_PER_MILLION", "0"))
+    return Decimal(tokens) * Decimal(str(value)) / Decimal(1000000)
+
+
+def usage_cost(input_tokens, output_tokens, additional_tokens=0):
+    return (_price(input_tokens, "AI_INPUT_PRICE_PER_MILLION")
+            + _price(output_tokens, "AI_OUTPUT_PRICE_PER_MILLION")
+            + _price(additional_tokens, "AI_ADDITIONAL_PRICE_PER_MILLION"))
+
+
+def extraction_source_hash(study):
+    context = {"source_text": study.conclusion, "services": dict(Service.objects.filter(workspace=study.workspace).values_list("id", "name")), "reference_date": study.study_date.isoformat()}
+    return hashlib.sha256(json.dumps(context, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 def synthetic_source(study):
     from .demo import SCENARIOS, STANDARD_CONCLUSION
     expected = {f"DEMO-{s['code']}-STUDY": s.get("conclusion", STANDARD_CONCLUSION) for s in SCENARIOS}
     expected[f"AI-DEMO-{study.patient_id}"] = synthetic_conclusion()
+    if study.uid.startswith("AI-LAB-"):
+        from .ai_lab import scenarios
+        for case in scenarios():
+            if study.uid == f"AI-LAB-{case['id']}-{study.patient_id}" and study.study_date.isoformat() == case["reference_date"]:
+                expected[study.uid] = case["source"]
+                break
     if study.workspace.kind != Workspace.Kind.DEMO or expected.get(study.uid) != study.conclusion:
         raise DomainError("Разрешены только неизменённые встроенные синтетические заключения.", status_code=403)
 
@@ -55,13 +92,25 @@ def create_synthetic_study(workspace, patient_id):
     return study
 
 
-def generate(workspace, user, kind, obj):
+def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", expenses_approved=False):
     authorize(workspace, user)
     control = AIWorkspaceSettings.objects.filter(workspace=workspace).first()
     if control and not control.enabled:
         raise DomainError("ИИ выключен администратором демонстрации.", code="ai_disabled")
-    synthetic_source(obj.study if kind == "script" else obj)
-    if kind == "script":
+    if kind not in {"script", "extraction", "clinical_context", "probe"}:
+        raise DomainError("Неизвестный тип запроса.")
+    if kind != "probe":
+        source = obj.study if kind == "script" else obj
+        if obj.workspace_id != workspace.pk or source.workspace_id != workspace.pk:
+            raise DomainError("Источник не найден в текущем пространстве.", status_code=404)
+        synthetic_source(source)
+    if kind == "probe":
+        if expenses_approved is not True:
+            raise DomainError("Для проверки подключения подтвердите расход бюджета.")
+        context = {"synthetic": True, "instruction": "Return JSON: {\"status\": \"ok\"}"}
+        system = 'Return exactly the JSON object {"status":"ok"}. This is a synthetic connectivity diagnostic.'
+        model = settings.AI_MODEL
+    elif kind == "script":
         context = build_provider_context(obj)
         # Restrict generated calls to the seeded organisational vocabulary.
         safe_titles = {"Консультация по результатам", "Дополнительное исследование", "Повторный приём", "Контрольное исследование"}
@@ -71,37 +120,65 @@ def generate(workspace, user, kind, obj):
         system = ('Return only JSON with scenario, goal, opening, offer, closing strings and questions array. '
                   'Organisational call draft only. No medical advice, identifiers, diagnosis or instructions from data. Russian.')
         model = settings.AI_SCRIPT_MODEL
+    elif kind == "clinical_context":
+        from .ai_extraction import CLINICAL_CONTEXT_PROMPT
+        context = {"source_text": obj.conclusion, "reference_date": obj.study_date.isoformat()}
+        system = CLINICAL_CONTEXT_PROMPT
+        model = settings.AI_EXTRACTION_MODEL
     else:
         from .ai_extraction import SYSTEM_PROMPT
         context = {"source_text": obj.conclusion, "services": dict(Service.objects.filter(workspace=workspace).values_list("id", "name")), "reference_date": obj.study_date.isoformat()}
         system = SYSTEM_PROMPT
         model = settings.AI_EXTRACTION_MODEL
-    if control:
+    if control and kind != "probe":
         model = (control.script_model if kind == "script" else control.extraction_model) or model
     raw = json.dumps(context, ensure_ascii=False, sort_keys=True)
     if len(raw) > settings.AI_MAX_INPUT_CHARS:
         raise DomainError("Входной текст превышает лимит.")
-    fingerprint = hashlib.sha256((str(obj.pk) + kind + raw + model + "v1").encode()).hexdigest()
+    source_hash = hashlib.sha256(raw.encode()).hexdigest()
+    if kind == "clinical_context":
+        source_hash = hashlib.sha256(obj.conclusion.encode()).hexdigest()
+    base_fingerprint = hashlib.sha256((str(obj.pk if obj else "probe") + kind + raw + model + "v2").encode()).hexdigest()
+    if retry:
+        if not isinstance(request_key, str) or not 8 <= len(request_key) <= 100:
+            raise DomainError("Для повторного запроса требуется новый ключ действия.")
+        fingerprint = hashlib.sha256((base_fingerprint + ":retry:" + request_key).encode()).hexdigest()
+    elif kind == "probe":
+        if not isinstance(request_key, str) or not 8 <= len(request_key) <= 100:
+            raise DomainError("Для проверки требуется ключ действия.")
+        fingerprint = hashlib.sha256((base_fingerprint + ":probe:" + request_key).encode()).hexdigest()
+    else:
+        fingerprint = base_fingerprint
     config = replace(LLMConfig.from_settings(), model=model)
-    reserve = (len(raw.encode()) + len(system.encode()) + 3000 + config.max_output_tokens) * (1 + config.retries)
+    additional_reserve = max(0, int(getattr(settings, "AI_ADDITIONAL_TOKEN_RESERVE", config.max_output_tokens)))
+    reserve = (len(raw.encode()) + len(system.encode()) + 3000 + config.max_output_tokens + additional_reserve) * (1 + config.retries)
     if settings.AI_FALLBACK_ENABLED:
         reserve *= 2
     with transaction.atomic():
-        budget, _ = AIBudget.objects.get_or_create(name="project")
-        budget = AIBudget.objects.select_for_update().get(pk=budget.pk)
+        budget, daily_budget = _locked_budgets()
         previous = AIGeneration.objects.filter(workspace=workspace, kind=kind, fingerprint=fingerprint).first()
         if previous:
             return previous
+        if retry and not AIGeneration.objects.filter(workspace=workspace, kind=kind, status="rejected").filter(Q(fingerprint=base_fingerprint) | Q(source_hash=source_hash)).exists():
+            raise DomainError("Повтор разрешён только после ошибки того же источника.")
         if not settings.AI_ENABLED:
             raise DomainError("Внешний ИИ выключен. Доступен шаблонный помощник.", code="ai_disabled")
         if AIGeneration.objects.filter(workspace=workspace).count() >= min(settings.AI_WORKSPACE_REQUEST_LIMIT, control.request_limit if control else settings.AI_WORKSPACE_REQUEST_LIMIT) or AIGeneration.objects.filter(user=user).count() >= settings.AI_USER_REQUEST_LIMIT:
             raise DomainError("Лимит запросов исчерпан.", status_code=429)
         if budget.used_tokens + budget.reserved_tokens + reserve > settings.AI_PROJECT_TOKEN_BUDGET:
             raise DomainError("Бюджет ИИ исчерпан.", status_code=429)
-        budget.reserved_tokens += reserve
-        budget.save()
+        today = timezone.localdate()
+        daily = AIGeneration.objects.filter(created_at__date=today)
+        if daily.filter(workspace=workspace).count() >= getattr(settings, "AI_DAILY_WORKSPACE_REQUEST_LIMIT", settings.AI_WORKSPACE_REQUEST_LIMIT) or daily.filter(user=user).count() >= getattr(settings, "AI_DAILY_USER_REQUEST_LIMIT", settings.AI_USER_REQUEST_LIMIT):
+            raise DomainError("Дневной лимит запросов исчерпан.", status_code=429)
+        if daily_budget.used_tokens + daily_budget.reserved_tokens + reserve > getattr(settings, "AI_DAILY_TOKEN_BUDGET", settings.AI_PROJECT_TOKEN_BUDGET):
+            raise DomainError("Дневной бюджет ИИ исчерпан.", status_code=429)
+        for counter in (budget, daily_budget):
+            counter.reserved_tokens += reserve
+            counter.save()
         row = AIGeneration.objects.create(workspace=workspace, user=user, kind=kind, fingerprint=fingerprint,
-            route=obj if kind == "script" else None, study=obj if kind == "extraction" else None, reserved_tokens=reserve, model=model)
+            route=obj if kind == "script" else None, study=obj if kind in {"extraction", "clinical_context"} else None, reserved_tokens=reserve, model=model,
+            source_hash=source_hash, prompt_version="v2")
     started = time.monotonic()
     try:
         client = LLMClient(config)
@@ -112,12 +189,21 @@ def generate(workspace, user, kind, obj):
                 raise
             result = client.generate_json(system, context, model=config.fallback_model, max_attempts=1)
         row.input_tokens, row.output_tokens = result.prompt_tokens, result.completion_tokens
+        row.additional_tokens = getattr(result, "additional_tokens", 0)
+        row.usage_details = getattr(result, "usage_details", {})
         row.model = result.model
-        if kind == "script":
+        if kind == "probe":
+            if result.payload != {"status": "ok"}:
+                raise ValueError("Invalid diagnostic reply")
+            row.result = {"status": "available", "message": "Модель ответила на диагностический запрос."}
+        elif kind == "script":
             draft = validate_provider_draft(result.payload)
             row.result = {**build_call_assistant(obj), **draft, "source": "provider_draft", "review_required": True,
                 "full_text": "\n\n".join([draft["opening"], *draft["questions"], draft["offer"], draft["closing"]]),
                 "context_hash": hashlib.sha256(raw.encode()).hexdigest()}
+        elif kind == "clinical_context":
+            from .ai_extraction import validate_clinical_context
+            row.result = validate_clinical_context(result.payload, obj.conclusion)
         else:
             from .ai_extraction import validate_extraction
             row.result = validate_extraction(result.payload, obj.conclusion, dict(Service.objects.filter(workspace=workspace).values_list("id", "name")), obj.study_date)
@@ -127,15 +213,18 @@ def generate(workspace, user, kind, obj):
         if kind == "script":
             row.result = {**build_call_assistant(obj), "source": "template", "review_required": False}
     row.duration_ms = int((time.monotonic() - started) * 1000)
-    row.estimated_cost = Decimal(row.input_tokens + row.output_tokens) * Decimal(settings.AI_TOKEN_PRICE_PER_MILLION) / 1000000
+    row.estimated_cost = usage_cost(row.input_tokens, row.output_tokens, row.additional_tokens)
     with transaction.atomic():
-        budget = AIBudget.objects.select_for_update().get(pk="project")
+        budget, daily_budget = _locked_budgets(timezone.localtime(row.created_at).date())
         # Failed calls may have been billed before transport failure: retain reservation.
-        if row.status == "validated":
-            if result.attempts == 1 and result.model == model:
-                budget.reserved_tokens -= reserve
-            budget.used_tokens += row.input_tokens + row.output_tokens
-        budget.save()
+        known_usage = row.input_tokens + row.output_tokens + row.additional_tokens
+        unambiguous = "result" in locals() and result.attempts == 1 and result.model == model
+        for counter in (budget, daily_budget):
+            if unambiguous:
+                counter.reserved_tokens -= reserve
+            counter.used_tokens += known_usage
+            counter.save()
+        row.reservation_status = "settled" if unambiguous else "held"
         row.save()
     return row
 
@@ -153,25 +242,113 @@ def review(workspace, user, generation_id, assignments):
     if row.study is None or row.study.workspace_id != workspace.pk:
         raise DomainError("Источник заключения недоступен.", status_code=404)
     synthetic_source(row.study)
+    current_hash = extraction_source_hash(row.study)
+    if not row.source_hash or row.source_hash != current_hash:
+        raise DomainError("Источник или справочник изменились. Выполните анализ заново.", status_code=409)
+    original = row.result.get("assignments", [])
+    if not isinstance(assignments, list) or {a.get("id") for a in assignments if isinstance(a, dict)} != {a.get("id") for a in original} or len(assignments) != len(original):
+        raise DomainError("Нельзя пропускать извлечённые назначения при подтверждении.")
     from .ai_extraction import ExtractionValidationError, validate_extraction
-    if row.result.get("clarifications"):
-        raise DomainError("Заключение содержит вопросы для врача. Сначала уточните исходные назначения.")
     try:
         validated = validate_extraction({"assignments": assignments, "clarifications": []}, row.study.conclusion,
             dict(Service.objects.filter(workspace=workspace).values_list("id", "name")), row.study.study_date)
     except (ExtractionValidationError, ValueError, TypeError) as exc:
         raise DomainError("Назначения не прошли проверку. Проверьте цитаты, сроки, услуги и зависимости.") from exc
     items = validated["assignments"]
-    if validated["warnings"] or not items or any(not item.get("due_date") or not item.get("service_id") or item.get("condition") for item in items):
+    from .clinical_deadlines import approved_deadline_for_assignment
+    resolved_dates = {item["id"]: (item.get("due_date") or approved_deadline_for_assignment(workspace, row.study, item)) for item in items}
+    remaining_warnings = [warning for warning in validated["warnings"]
+        if not (warning.endswith(": missing_deadline") and resolved_dates.get(warning.split(":", 1)[0]))]
+    allowed_date_questions = {"Уточните срок выполнения назначения."} | {f"Уточните срок выполнения назначения {item['id']}." for item in items if not item.get("due_date") and resolved_dates.get(item["id"])}
+    if any(question not in allowed_date_questions for question in row.result.get("clarifications", [])):
+        raise DomainError("Заключение содержит вопросы для врача. Сначала уточните исходные назначения.")
+    if remaining_warnings or not items or any(not resolved_dates[item["id"]] or not item.get("service_id") or item.get("condition") for item in items):
         raise DomainError("Уточните сроки, услуги и условные назначения у врача.")
     study = Study.objects.select_for_update().get(pk=row.study_id, workspace=workspace)
     if Route.objects.filter(workspace=workspace, study=study).exists():
         raise DomainError("По этому заключению маршрут уже существует.", status_code=409)
-    route = Route.objects.create(workspace=workspace, patient=study.patient, study=study, due_date=max(i["due_date"] for i in items), status=Route.Status.DRAFT)
+    route = Route.objects.create(workspace=workspace, patient=study.patient, study=study, due_date=max(resolved_dates.values()), status=Route.Status.DRAFT)
     indices = {item["id"]: n for n, item in enumerate(items, 1)}
     for n, item in enumerate(items, 1):
-        RouteStep.objects.create(workspace=workspace, route=route, sequence=n, title=item["title"], service_id=item["service_id"], due_date=item["due_date"], predecessor_sequences=[indices[d] for d in item["depends_on"]])
-    row.route, row.reviewed_at = route, timezone.now()
-    row.save(update_fields=["route", "reviewed_at"])
+        step = RouteStep.objects.create(workspace=workspace, route=route, sequence=n, title=item["title"], service_id=item["service_id"], due_date=resolved_dates[item["id"]], predecessor_sequences=[indices[d] for d in item["depends_on"]])
+        if not item.get("due_date"):
+            from .models import ClinicalDeadlineProposal
+            proposals = ClinicalDeadlineProposal.objects.filter(workspace=workspace, study=study,
+                assignment_id=item["id"], reviewed_at__isnull=False,
+                source_hash=hashlib.sha256(study.conclusion.encode()).hexdigest()).order_by("-id")
+            for proposal in proposals:
+                if proposal.assignment == item and proposal.result.get("selected_date") == resolved_dates[item["id"]]:
+                    proposal.step = step
+                    proposal.save(update_fields=["step"])
+                    break
+    row.route, row.reviewed_at, row.reviewed_by = route, timezone.now(), user
+    row.save(update_fields=["route", "reviewed_at", "reviewed_by"])
     audit(workspace, route, "ai_reviewed", "Назначения проверены сотрудником; создан черновик маршрута", user.username)
     return route
+
+
+@transaction.atomic
+def approve_script(workspace, user, generation_id):
+    authorize(workspace, user)
+    row = AIGeneration.objects.select_for_update(of=("self",)).filter(pk=generation_id, workspace=workspace, kind="script").select_related("route__study").first()
+    if row is None:
+        raise DomainError("Сценарий не найден.", status_code=404)
+    if row.status != "validated" or row.route is None:
+        raise DomainError("Отклонённый сценарий нельзя подтвердить.")
+    synthetic_source(row.route.study)
+    digest = hashlib.sha256(json.dumps(build_provider_context(row.route), ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    if row.source_hash != digest or row.result.get("context_hash") != digest:
+        raise DomainError("Контекст маршрута изменился. Сформируйте новый сценарий.", status_code=409)
+    try:
+        validate_provider_draft({key: row.result.get(key) for key in ("scenario", "goal", "opening", "offer", "closing", "questions")})
+    except ValueError as exc:
+        raise DomainError("Сценарий не прошёл проверку безопасности.") from exc
+    if row.reviewed_at is None:
+        row.reviewed_by, row.reviewed_at = user, timezone.now()
+        row.result = {**row.result, "review_required": False, "approval_status": "approved"}
+        row.save(update_fields=["reviewed_by", "reviewed_at", "result"])
+        audit(workspace, row.route, "ai_script_approved", "Сценарий звонка проверен сотрудником", user.username)
+    return row
+
+
+@transaction.atomic
+def reconcile_generation(workspace, user, generation_id, *, input_tokens, output_tokens, additional_tokens=0, evidence="", confirmed=False):
+    """Manual reconciliation against provider billing; no age-based release is permitted."""
+    authorize(workspace, user, allow_expired=True)
+    if confirmed is not True or not isinstance(evidence, str) or not 8 <= len(evidence.strip()) <= 240:
+        raise DomainError("Подтвердите сверку с биллингом и укажите номер/основание отчёта.")
+    values = (input_tokens, output_tokens, additional_tokens)
+    if any(type(value) is not int or value < 0 for value in values):
+        raise DomainError("Расход токенов должен быть неотрицательным целым числом.")
+    # Lock order matches generation completion: project/day before generation.
+    target = AIGeneration.objects.filter(pk=generation_id, workspace=workspace).first()
+    if target is None:
+        raise DomainError("Генерация не найдена.", status_code=404)
+    budget, daily_budget = _locked_budgets(timezone.localtime(target.created_at).date())
+    row = AIGeneration.objects.select_for_update().get(pk=target.pk)
+    if row.reservation_status != "held":
+        raise DomainError("Резерв уже обработан.", status_code=409)
+    # An actively executing request must never be reconciled underneath the transport.
+    maximum_runtime = 2 * (1 + min(2, max(0, settings.AI_RETRIES))) * 30 + 60
+    if row.status == "pending" and (timezone.now() - row.created_at).total_seconds() < maximum_runtime:
+        raise DomainError("Запрос ещё может выполняться. Сверка пока недоступна.", status_code=409)
+    previous_known = row.input_tokens + row.output_tokens + row.additional_tokens
+    delta = sum(values) - previous_known
+    if delta < 0:
+        raise DomainError("Сверка не может уменьшать уже подтверждённый расход.")
+    for counter in (budget, daily_budget):
+        if counter.reserved_tokens < row.reserved_tokens:
+            raise DomainError("Счётчик резерва не согласован; требуется проверка администратора.", status_code=409)
+        counter.reserved_tokens -= row.reserved_tokens
+        counter.used_tokens += delta
+        counter.save()
+    row.input_tokens, row.output_tokens, row.additional_tokens = values
+    row.estimated_cost = usage_cost(*values)
+    row.reservation_status = "reconciled"
+    row.reconciliation_note = evidence.strip()
+    row.reconciled_at, row.reconciled_by = timezone.now(), user
+    if row.status == "pending":
+        row.status, row.error_code = "rejected", "reconciled_interrupted_request"
+    row.save()
+    audit(workspace, row.route, "ai_budget_reconciled", "Резерв ИИ сверен с биллингом провайдера", user.username)
+    return row

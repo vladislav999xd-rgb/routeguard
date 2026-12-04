@@ -98,6 +98,8 @@ class LLMResult:
     completion_tokens: int
     duration_ms: int
     attempts: int
+    additional_tokens: int = 0
+    usage_details: dict[str, Any] = field(default_factory=dict)
 
     @property
     def input_tokens(self) -> int:
@@ -190,8 +192,20 @@ class LLMClient:
                 if (not isinstance(payload, dict) or type(prompt) is not int or type(completion) is not int
                         or prompt < 0 or completion < 0 or completion > cfg.max_output_tokens):
                     raise LLMError("invalid_response")
+                total = usage.get("total_tokens", prompt + completion)
+                extra = usage.get("additional_tokens", 0)
+                if type(total) is not int or total < prompt + completion or type(extra) is not int or extra < 0:
+                    raise LLMError("invalid_usage")
+                details = {"total_tokens": total}
+                # Reasoning/cache token details are subsets of the provider totals; never add twice.
+                for key in ("prompt_tokens_details", "completion_tokens_details"):
+                    values = usage.get(key, {})
+                    if not isinstance(values, dict):
+                        raise LLMError("invalid_usage")
+                    details[key] = {k: v for k, v in values.items() if isinstance(k, str) and type(v) is int and v >= 0}
                 return LLMResult(payload, selected_model, prompt, completion,
-                                 int((time.monotonic() - started) * 1000), attempt)
+                                 int((time.monotonic() - started) * 1000), attempt,
+                                 max(extra, total - prompt - completion), details)
             except HTTPError as error:
                 code = "authentication_failed" if error.code in {401, 403} else "provider_unavailable"
                 if error.code not in {429, 502, 503} or attempt == attempts:

@@ -3,6 +3,8 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 from core.demo import create_demo_workspace
 from core.models import AIGeneration, AIWorkspaceSettings, Membership
+from django.utils import timezone
+from datetime import timedelta
 
 
 class AIAPITests(TestCase):
@@ -38,3 +40,14 @@ class AIAPITests(TestCase):
         client = APIClient(enforce_csrf_checks=True)
         client.force_login(self.user)
         self.assertEqual(client.post("/api/ai/", {"enabled": False, "request_limit": 1}, format="json").status_code, 403)
+
+    def test_expired_authenticated_demo_cannot_read_or_generate(self):
+        self.workspace.expires_at = timezone.now() - timedelta(seconds=1)
+        self.workspace.save(update_fields=["expires_at"])
+        self.assertEqual(self.client.get("/api/ai/").status_code, 401)
+        self.assertEqual(self.client.post(f"/api/ai/study/{self.workspace.studies.first().id}/extract/").status_code, 401)
+
+    def test_foreign_study_and_route_are_invisible(self):
+        foreign = create_demo_workspace()
+        self.assertEqual(self.client.post(f"/api/ai/study/{foreign.studies.first().id}/extract/").status_code, 404)
+        self.assertEqual(self.client.post(f"/api/ai/route/{foreign.routes.first().id}/script/").status_code, 404)

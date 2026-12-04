@@ -29,7 +29,9 @@ def build_call_assistant(route: Route) -> dict:
     last_contact = contacts[0] if contacts else None
     open_tasks = sorted(
         (task for task in route.tasks.all() if task.status == Task.Status.OPEN),
-        key=lambda task: (task.due_at, task.id),
+        # A recorded callback is an explicit agreement with the patient; do not
+        # replace it in the call panel with a newly detected generic task.
+        key=lambda task: (0 if last_contact and last_contact.outcome == ContactResult.Outcome.CALLBACK and task.kind == Task.Kind.CALLBACK else 1, task.due_at, task.id),
     )
     next_task = open_tasks[0] if open_tasks else None
 

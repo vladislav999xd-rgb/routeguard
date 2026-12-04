@@ -5,6 +5,12 @@ from . import ai_views
 
 urlpatterns = [
     path("ai/", ai_views.overview),
+    path("ai/probe/", ai_views.probe),
+    path("ai/study/<int:study_id>/clinical-context/", ai_views.clinical_context),
+    path("ai/generations/<int:generation_id>/deadlines/", ai_views.propose_deadlines),
+    path("ai/deadlines/<int:proposal_id>/approve/", ai_views.approve_deadline),
+    path("ai/route/<int:route_id>/deadlines/", ai_views.route_deadlines),
+    path("ai/generations/<int:generation_id>/approve-script/", ai_views.approve_script),
     path("ai/patient/<int:patient_id>/study/", ai_views.synthetic_study),
     path("ai/route/<int:route_id>/script/", ai_views.script),
     path("ai/study/<int:study_id>/extract/", ai_views.extract),

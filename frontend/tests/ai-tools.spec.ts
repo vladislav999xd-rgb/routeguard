@@ -20,16 +20,27 @@ test('authorized synthetic AI workflow uses explicit actions and reviewed drafts
     else if (path === '/api/ai/study/2/extract/') data = {id:10,status:'validated',result:{assignments:[assignment],clarifications:[]}}
     else if (path === '/api/ai/generations/10/review/') { expect(request.request().postDataJSON().confirmed).toBe(true); data = {route_id:2,status:'draft'} }
     else if (path === '/api/ai/route/1/script/') data = {id:11,status:'validated',result:{...assistant,source:'provider_draft',opening:'Здравствуйте. Это проверяемый черновик.'}}
+    else if (path === '/api/ai/generations/11/approve-script/') { expect(request.request().postDataJSON().confirmed).toBe(true);data = {id:11,status:'validated',reviewed_at:'2026-12-04T10:00:00Z',reviewed_by:'Демонстратор',result:{...assistant,source:'provider_draft',opening:'Здравствуйте. Это проверяемый черновик.'}} }
+    else if (path === '/api/ai/probe/') { expect(request.request().postDataJSON().expenses_approved).toBe(true);data = {id:12,status:'validated',result:{ok:true}} }
     await request.fulfill({ json: data })
   })
   await page.goto('/app/settings')
   await expect(page.getByRole('heading', {name:'Искусственный интеллект'})).toBeVisible()
   expect(writes).toEqual([])
+  await expect(page.getByRole('button',{name:'Проверить реальное подключение'})).toBeDisabled()
+  await page.getByLabel('Разрешаю расход API на диагностический запрос в пределах бюджета').check()
+  await page.getByRole('button',{name:'Проверить реальное подключение'}).click()
+  await expect(page.getByText('Фактическая проверка модели: Ответ получен')).toBeVisible()
+  expect(writes).toEqual(['/api/ai/probe/'])
   await page.goto('/app/patients/1')
   await expect(page.getByRole('heading', {name:'Маршрут из синтетического заключения'})).toBeVisible()
-  expect(writes).toEqual([])
+  expect(writes).toEqual(['/api/ai/probe/'])
   await page.getByRole('button', {name:'Подготовить черновик ИИ',exact:true}).click()
   await expect(page.getByText('Здравствуйте. Это проверяемый черновик.')).toBeVisible()
+  await expect(page.getByRole('button',{name:'Подтвердить сценарий звонка'})).toBeDisabled()
+  await page.getByLabel('Я проверил организационный сценарий звонка').check()
+  await page.getByRole('button',{name:'Подтвердить сценарий звонка'}).click()
+  await expect(page.getByText('Сценарий подтверждён сотрудником')).toBeVisible()
   await page.getByRole('button', {name:'Подготовить синтетическое заключение'}).click()
   const analysis = page.locator('section.panel').filter({has:page.getByRole('heading',{name:'Разбор синтетического заключения'})}).first()
   await analysis.getByRole('button',{name:'Извлечь назначения'}).click()
@@ -37,5 +48,5 @@ test('authorized synthetic AI workflow uses explicit actions and reviewed drafts
   await analysis.getByLabel('Я проверил назначения, цитаты, сроки и зависимости').check()
   await analysis.getByRole('button',{name:'Создать проверенный черновик маршрута'}).click()
   await expect(analysis.getByRole('link',{name:'Открыть черновик маршрута'})).toHaveAttribute('href','/app/routes/2')
-  expect(writes).toEqual(['/api/ai/route/1/script/','/api/ai/patient/1/study/','/api/ai/study/2/extract/','/api/ai/generations/10/review/'])
+  expect(writes).toEqual(['/api/ai/probe/','/api/ai/route/1/script/','/api/ai/generations/11/approve-script/','/api/ai/patient/1/study/','/api/ai/study/2/extract/','/api/ai/generations/10/review/'])
 })

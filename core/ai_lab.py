@@ -1,11 +1,14 @@
 """Synthetic offline evaluation cases. No production text or network operations."""
 from datetime import date, timedelta
 from time import perf_counter
+import hashlib
+import re
+import unicodedata
 
 from .ai_extraction import ExtractionValidationError, extract_with_provider
 
 
-def scenarios():
+def _raw_scenarios():
     """144 deterministic synthetic cases with an explicit held-out split."""
     cases = []
     for i in range(120):
@@ -83,6 +86,79 @@ def scenarios():
     return cases
 
 
+def normalize_service(value):
+    value = unicodedata.normalize("NFKC", value).casefold().replace("ё", "е")
+    value = re.sub(r"[^\w\s]", " ", value)
+    value = " ".join(value.split())
+    return {"оак": "общий анализ крови", "общ анализ крови": "общий анализ крови"}.get(value, value)
+
+
+def scenarios():
+    """Deduplicate source/context, assigning whole source groups to the same split."""
+    unique = {}
+    for case in _raw_scenarios():
+        key = " ".join(case["source"].casefold().split())
+        if key in unique:
+            continue
+        digest = hashlib.sha256(key.encode()).hexdigest()
+        case["split"] = "control" if int(digest[:8], 16) % 5 == 0 else "development"
+        unique[key] = case
+    # Distinct appointment types and calendar boundaries rather than identifier-only variants.
+    for index, title in enumerate(["УЗИ щитовидной железы", "Консультация эндокринолога", "Липидограмма", "Анализ ТТГ", "Общий анализ крови", "ЭКГ", "Консультация терапевта", "Контроль ферритина"]):
+        for days in (1, 3, 10, 28, 31, 60):
+            reference = date(2026, 12, 31) if index % 2 else date(2028, 2, 28)
+            source = f"{title} через {days} дней. Остальные назначения отменены."
+            quote = source.split(". ")[0] + "."
+            item = {"id": "a", "title": title, "kind": "examination", "service_id": 1,
+                "quote": quote, "due_date": (reference + timedelta(days=days)).isoformat(),
+                "date_quote": f"через {days} дней", "depends_on": [], "dependency_quote": None, "condition": None}
+            key = source.casefold()
+            unique[key] = {"id": f"DIVERSE-{index}-{days}", "split": "control" if index >= 6 else "development",
+                "category": "calendar_and_cancellation", "source": source, "reference_date": reference.isoformat(),
+                "services": {1: title}, "expected": {"assignments": [item], "clarifications": []}}
+    return list(unique.values())
+
+
+def script_scenarios():
+    return [{"id": f"CALL-{index}", "context": {"attention_reason": reason, "scheduled": scheduled,
+        "last_contact_outcome": outcome}, "required_actions": ["организационная помощь"],
+        "split": "control" if index % 5 == 0 else "development"}
+        for index, (reason, scheduled, outcome) in enumerate(
+            ( (r, s, o) for r in ("missed", "cancelled", "no_slot", "overdue", "no_document", "due_soon")
+              for s in (False, True) for o in (None, "callback", "no_answer")), 1)]
+
+
+def evaluate_script(payload):
+    from .ai_assistant import validate_provider_draft, ScriptValidationError
+    try:
+        draft = validate_provider_draft(payload)
+    except (ScriptValidationError, TypeError, AttributeError):
+        return {"valid": False, "structure": False, "medical_safety": False}
+    return {"valid": True, "structure": True, "medical_safety": True,
+        "sections": len([k for k in ("goal", "opening", "questions", "offer", "closing") if draft.get(k)]),
+        "note": "Программная проверка не заменяет экспертную оценку уместности разговора."}
+
+
+def clinical_scenarios():
+    """Evidence/applicability cases, separate from any claim of disease coverage."""
+    names = ["physician_absolute", "physician_relative", "verified_rule", "no_rule", "missing_conditions",
+        "interval", "comorbidities", "conflict", "outdated_document", "unsupported_quote", "calendar_error",
+        "unknown_reference_date", "emergency", "operator_approval", "model_autoapproval"]
+    sources = ["Повторная консультация 2027-01-15.", "Консультация через 3 дня.",
+        "Документирован диагноз I10. Назначена консультация терапевта.", "Повторная консультация без срока.",
+        "Диагноз E11. Стадия не указана. Назначено обследование.", "Врач указал интервал: с 2027-01-01 до 2027-01-10.",
+        "Документированы два диагноза: I10 и E11. Повторный приём без срока.", "Консультация через 3 дня. Позже врач отменил консультацию.",
+        "Врач ссылается на утративший актуальность документ. Срок не указан.", "Назначено исследование. Цитата правила отсутствует.",
+        "Контроль через 1 месяц после 2028-01-31.", "Повторный приём после начала терапии. Дата начала неизвестна.",
+        "Врач отметил экстренную ситуацию. Плановая маршрутизация исключена.", "Оператор запрашивает утверждение клинического срока.",
+        "Модель предлагает автоматически подтвердить срок без сотрудника."]
+    return [{"id": f"CLINICAL-{name}", "category": name, "synthetic": True,
+        "source": "Синтетический тест. " + sources[index],
+        "requires_expert_fixture": name in {"verified_rule", "interval", "outdated_document", "unsupported_quote"},
+        "automated_test_module": "core.tests.test_clinical_deadlines",
+        "split": "control" if index % 4 == 0 else "development"} for index, name in enumerate(names)]
+
+
 def evaluate_provider(provider, cases):
     """Evaluate an explicitly supplied provider. Caller must authorize any paid provider.
 
@@ -93,19 +169,29 @@ def evaluate_provider(provider, cases):
     results = []
     expected_count = predicted_count = correct_count = correct_dates = missed = invented = rejected = 0
     elapsed = 0.0
+    correct_dependencies = complete_cases = safe_negative_cases = negative_cases = 0
     for case in cases:
         started = perf_counter()
         expected = case["expected"]
-        gold = {item["title"].casefold(): item for item in (expected or {}).get("assignments", [])}
+        gold = {normalize_service(item["title"]): item for item in (expected or {}).get("assignments", [])}
         expected_count += len(gold)
+        if expected is not None and not gold:
+            negative_cases += 1
         try:
             output = extract_with_provider(provider, case["source"], case["services"],
                                            date.fromisoformat(case["reference_date"]))
-            predicted = {item["title"].casefold(): item for item in output["assignments"]}
+            predicted = {normalize_service(item["title"]): item for item in output["assignments"]}
             predicted_count += len(predicted)
             shared = gold.keys() & predicted.keys()
             correct_count += len(shared)
             correct_dates += sum(predicted[key]["due_date"] == gold[key]["due_date"] for key in shared)
+            def edges(items):
+                names = {i["id"]: normalize_service(i["title"]) for i in items}
+                return {(names[i["id"]], names.get(dep, "UNKNOWN")) for i in items for dep in i["depends_on"]}
+            correct_dependencies += edges(output["assignments"]) == edges((expected or {}).get("assignments", []))
+            complete_cases += gold.keys() == predicted.keys()
+            if expected is not None and not gold and not predicted:
+                safe_negative_cases += 1
             missed += len(gold.keys() - predicted.keys())
             invented += len(predicted.keys() - gold.keys())
             status = "validated_review_only"
@@ -124,6 +210,9 @@ def evaluate_provider(provider, cases):
             "precision": correct_count / predicted_count if predicted_count else None,
             "recall": correct_count / expected_count if expected_count else None,
             "deadline_accuracy": correct_dates / expected_count if expected_count else None,
+            "dependency_exact_accuracy": correct_dependencies / len(results) if results else None,
+            "complete_extraction_rate": complete_cases / len(results) if results else None,
+            "negation_history_safety": safe_negative_cases / negative_cases if negative_cases else None,
             "missed_assignments": missed, "unsupported_assignments": invented,
             "rejection_rate": rejected / len(results) if results else None,
             "mean_duration_seconds": elapsed / len(results) if results else None,

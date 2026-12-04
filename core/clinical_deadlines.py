@@ -1,0 +1,248 @@
+"""Evidence-backed interval calculation; always subject to medical approval."""
+import calendar
+import hashlib
+import re
+from datetime import date, timedelta
+from urllib.parse import urlparse
+
+from django.db import connection, transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from .clinical_models import ClinicalDeadlineProposal, ClinicalDeadlineRule, GuidelineDocument, MedicalReviewer
+from .exceptions import DomainError
+
+
+def checksum(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def official_url(value):
+    parsed = urlparse(value)
+    return parsed.scheme == "https" and parsed.hostname == "cr.minzdrav.gov.ru" and not parsed.username and not parsed.password
+
+
+def calendar_date(start, amount, unit):
+    if type(amount) is not int or amount < 0 or amount > 36500:
+        raise DomainError("Некорректный интервал правила.")
+    if unit == "days":
+        return start + timedelta(days=amount)
+    if unit == "weeks":
+        return start + timedelta(weeks=amount)
+    if unit == "months":
+        n = start.year * 12 + start.month - 1 + amount
+        year, month = divmod(n, 12)
+        month += 1
+        return date(year, month, min(start.day, calendar.monthrange(year, month)[1]))
+    raise DomainError("Неизвестная единица интервала.")
+
+
+def validate_context(context, source):
+    """Every fact is {value,quote}; absence never becomes a negative fact."""
+    if not isinstance(context, dict) or len(context) > 40:
+        raise DomainError("Неверный клинический контекст.")
+    values = {}
+    for key, fact in context.items():
+        if not isinstance(key, str) or not isinstance(fact, dict) or set(fact) != {"value", "quote"}:
+            raise DomainError("Для каждого клинического факта нужна исходная цитата.")
+        if not isinstance(fact["quote"], str) or not fact["quote"].strip() or fact["quote"] not in source:
+            raise DomainError("Клинический факт не подтверждён источником.")
+        if not isinstance(fact["value"], (str, bool, list)):
+            raise DomainError("Неверный тип клинического факта.")
+        value, quote = fact["value"], fact["quote"]
+        if isinstance(value, str) and (not value or value.casefold() not in quote.casefold()):
+            raise DomainError("Клиническое значение отсутствует в цитате.")
+        if isinstance(value, list) and (not value or any(not isinstance(v, str) or not v or v.casefold() not in quote.casefold() for v in value)):
+            raise DomainError("Клинические значения отсутствуют в цитате.")
+        if type(value) is bool and key == "emergency" and value is True and not any(marker in quote.casefold() for marker in ("экстренн", "неотложн")):
+            raise DomainError("Экстренный флаг не подтверждён источником.")
+        values[key] = fact["value"]
+    return values
+
+
+def search_guidelines(workspace, query):
+    """Lexical RAG retrieval. Only expert-verified current local sources are retrievable."""
+    qs = GuidelineDocument.objects.filter(workspace=workspace, current=True, expert_verified=True)
+    terms = [t for t in query.split() if len(t) > 2][:12]
+    if not terms:
+        return qs.none()
+    if connection.vendor == "postgresql":
+        from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
+        vector = SearchVector("title", "source_text", config="russian")
+        return qs.annotate(rank=SearchRank(vector, SearchQuery(query, config="russian"))).filter(rank__gt=0).order_by("-rank")[:10]
+    condition = Q()
+    for term in terms:
+        condition |= Q(source_text__icontains=term) | Q(title__icontains=term)
+    return qs.filter(condition)[:10]
+
+
+def validate_rule(rule):
+    doc = rule.guideline
+    if rule.workspace_id != doc.workspace_id or not doc.current or not doc.expert_verified or not rule.expert_verified:
+        raise DomainError("Правило или версия документа не подтверждены экспертом.")
+    if not doc.verified_by_id or not rule.verified_by_id:
+        raise DomainError("Не указан проверивший медицинский специалист.")
+    reviewers = {doc.verified_by_id, rule.verified_by_id}
+    if MedicalReviewer.objects.filter(workspace_id=rule.workspace_id, user_id__in=reviewers, verified=True).exclude(verification_reference="").count() != len(reviewers):
+        raise DomainError("Квалификация проверившего специалиста не подтверждена.")
+    if not official_url(doc.source_url) or checksum(doc.source_text) != doc.checksum:
+        raise DomainError("Источник или контрольная сумма документа не подтверждены.")
+    if not rule.evidence_quote.strip() or rule.evidence_quote not in doc.source_text:
+        raise DomainError("Цитата правила отсутствует в документе.")
+    if rule.minimum_interval > rule.maximum_interval or rule.unit not in {"days", "weeks", "months"}:
+        raise DomainError("Неверный диапазон правила.")
+    unit_pattern = {"days": r"(?:дн\w*|день|дня)", "weeks": r"недел\w*", "months": r"месяц\w*"}[rule.unit]
+    low, high = rule.minimum_interval, rule.maximum_interval
+    pattern = (rf"(?<!\d){low}\s*{unit_pattern}" if low == high else
+        rf"(?<!\d){low}\s*(?:[-–—]|до)\s*{high}\s*{unit_pattern}")
+    if not re.search(pattern, rule.evidence_quote, re.I):
+        raise DomainError("Числовой интервал не подтверждён цитатой правила; требуется экспертное уточнение формата.")
+
+
+def determine_deadline(workspace, source, reference_date, assignment, context):
+    if not isinstance(assignment, dict) or not assignment.get("id") or not isinstance(assignment.get("quote"), str) or assignment["quote"] not in source:
+        raise DomainError("Назначение не подтверждено цитатой.")
+    result = {"assignment_id": assignment["id"], "deadline_source": "unknown", "reference_event": None,
+        "reference_date": None, "earliest_date": None, "latest_date": None, "guideline_id": None,
+        "guideline_version": None, "guideline_section": None, "evidence_quote": None,
+        "source_url": None, "applicability_status": "requires_clarification", "missing_information": [],
+        "review_required": True, "approval_status": "unapproved"}
+    facts = validate_context(context, source)
+    if facts.get("emergency") is True:
+        result["applicability_status"] = "medical_review_required"
+        result["missing_information"] = ["Экстренная ситуация исключена из плановой маршрутизации: требуется медицинский специалист."]
+        return result, None
+    # Existing extraction validator verifies physician dates using their source span.
+    if assignment.get("due_date"):
+        from .ai_extraction import _supported_date
+        try:
+            deadline = date.fromisoformat(assignment["due_date"])
+        except (ValueError, TypeError):
+            raise DomainError("Неверный срок врача.") from None
+        evidence = assignment.get("date_quote")
+        if not isinstance(evidence, str) or evidence not in assignment["quote"] or not _supported_date(deadline, evidence, reference_date):
+            raise DomainError("Срок врача не подтверждён исходным текстом.")
+        return {**result, "deadline_source": "physician", "reference_event": "conclusion", "reference_date": reference_date.isoformat(),
+            "earliest_date": deadline.isoformat(), "latest_date": deadline.isoformat(), "evidence_quote": evidence,
+            "applicability_status": "physician_specified", "approval_status": "physician_specified"}, None
+    codes = facts.get("icd_codes")
+    if not isinstance(codes, list) or not codes:
+        result["missing_information"] = ["icd_codes"]
+        return result, None
+    candidates, missing = [], set()
+    rules = ClinicalDeadlineRule.objects.filter(workspace=workspace, expert_verified=True, guideline__current=True, guideline__expert_verified=True).select_related("guideline")
+    for rule in rules:
+        if rule.assignment_kind != assignment.get("kind") or rule.service_name.casefold() != str(assignment.get("title", "")).casefold():
+            continue
+        if not set(codes).intersection(rule.diagnosis_codes):
+            continue
+        try:
+            validate_rule(rule)
+        except DomainError:
+            continue
+        required = set(rule.required_information) | set(rule.conditions) | set(rule.exclusions) | {"age_category", rule.reference_event}
+        absent = required - facts.keys()
+        missing.update(absent)
+        if absent:
+            continue
+        if facts["age_category"] != rule.guideline.age_category:
+            continue
+        if any(facts[k] != v for k, v in rule.conditions.items()) or any(facts[k] == v for k, v in rule.exclusions.items()):
+            continue
+        try:
+            start = date.fromisoformat(facts[rule.reference_event])
+            earliest = calendar_date(start, rule.minimum_interval, rule.unit)
+            latest = calendar_date(start, rule.maximum_interval, rule.unit)
+        except (TypeError, ValueError, OverflowError, DomainError):
+            missing.add(rule.reference_event)
+            continue
+        candidates.append((rule, start, earliest, latest))
+    if len(candidates) != 1:
+        result["missing_information"] = sorted(missing) or ["conflicting_rules" if len(candidates) > 1 else "verified_applicable_rule"]
+        return result, None
+    rule, start, earliest, latest = candidates[0]
+    return {**result, "deadline_source": "clinical_guideline", "reference_event": rule.reference_event,
+        "reference_date": start.isoformat(), "earliest_date": earliest.isoformat(), "latest_date": latest.isoformat(),
+        "guideline_id": rule.guideline.identifier, "guideline_version": rule.guideline.version,
+        "guideline_section": rule.guideline.section, "evidence_quote": rule.evidence_quote, "source_url": rule.guideline.source_url,
+        "applicability_status": "applicable", "approval_status": "awaiting_medical_review"}, rule
+
+
+@transaction.atomic
+def propose_deadline(workspace, study, assignment, clinical_context):
+    from .ai_services import synthetic_source
+    if study.workspace_id != workspace.pk:
+        raise DomainError("Заключение не найдено.", status_code=404)
+    synthetic_source(study)
+    result, rule = determine_deadline(workspace, study.conclusion, study.study_date, assignment, clinical_context)
+    return ClinicalDeadlineProposal.objects.create(workspace=workspace, study=study, assignment_id=assignment["id"],
+        source_hash=checksum(study.conclusion), assignment=assignment, clinical_context=clinical_context, rule=rule, result=result)
+
+
+@transaction.atomic
+def approve_deadline(workspace, user, proposal_id, selected_date=None, simulation=False):
+    from .models import Membership, Route, Workspace
+    proposal = ClinicalDeadlineProposal.objects.select_for_update(of=("self",)).filter(pk=proposal_id, workspace=workspace).select_related("study", "step__route").first()
+    if proposal is None:
+        raise DomainError("Предложение не найдено.", status_code=404)
+    if not user.is_authenticated or not user.is_active:
+        raise DomainError("Требуется медицинский специалист.", status_code=403)
+    simulated = simulation is True and workspace.kind == Workspace.Kind.DEMO and user.is_staff and Membership.objects.filter(workspace=workspace, user=user, role="admin").exists()
+    if not simulated and not MedicalReviewer.objects.filter(workspace=workspace, user=user, verified=True).exclude(verification_reference="").exists():
+        raise DomainError("Утверждать клинический срок может только проверенный медицинский специалист.", status_code=403)
+    if checksum(proposal.study.conclusion) != proposal.source_hash:
+        raise DomainError("Исходное заключение изменилось; требуется повторная проверка.")
+    fresh, rule = determine_deadline(workspace, proposal.study.conclusion, proposal.study.study_date, proposal.assignment, proposal.clinical_context)
+    stored = {k: v for k, v in proposal.result.items() if k != "selected_date"}
+    if fresh != {**stored, "approval_status": fresh["approval_status"]} or fresh["deadline_source"] == "unknown":
+        raise DomainError("Основание или применимость изменились; требуется повторный расчёт.")
+    if selected_date is not None:
+        try:
+            chosen = date.fromisoformat(selected_date)
+            if not date.fromisoformat(fresh["earliest_date"]) <= chosen <= date.fromisoformat(fresh["latest_date"]):
+                raise ValueError
+        except (ValueError, TypeError):
+            raise DomainError("Врач должен выбрать дату внутри подтверждённого интервала.") from None
+        if proposal.step_id:
+            if proposal.step.workspace_id != workspace.pk or proposal.step.route.status != Route.Status.DRAFT:
+                raise DomainError("Срок можно перенести только в черновик маршрута.")
+            proposal.step.due_date = chosen
+            proposal.step.save(update_fields=["due_date"])
+    proposal.result = {**fresh, "approval_status": "simulated_medical_approval" if simulated else "medical_approved",
+        "selected_date": selected_date}
+    proposal.reviewed_by, proposal.reviewed_at = user, timezone.now()
+    proposal.save(update_fields=["result", "reviewed_by", "reviewed_at"])
+    return proposal
+
+
+def approved_deadline_for_assignment(workspace, study, assignment):
+    """Resolve only an explicitly chosen, medically approved date; never pick a range edge."""
+    rows = ClinicalDeadlineProposal.objects.filter(workspace=workspace, study=study,
+        assignment_id=assignment["id"], reviewed_at__isnull=False).order_by("-id")
+    for row in rows:
+        if row.source_hash != checksum(study.conclusion) or row.assignment != assignment:
+            continue
+        status = row.result.get("approval_status")
+        if status not in {"medical_approved", "simulated_medical_approval"}:
+            continue
+        if status == "simulated_medical_approval" and workspace.kind != "demo":
+            continue
+        if not row.reviewed_by_id or not row.reviewed_by.is_active:
+            continue
+        if status == "medical_approved" and not MedicalReviewer.objects.filter(workspace=workspace, user=row.reviewed_by, verified=True).exclude(verification_reference="").exists():
+            continue
+        if status == "simulated_medical_approval":
+            from .models import Membership
+            if not row.reviewed_by.is_staff or not Membership.objects.filter(workspace=workspace, user=row.reviewed_by, role="admin").exists():
+                continue
+        selected = row.result.get("selected_date")
+        if not selected:
+            continue
+        fresh, _ = determine_deadline(workspace, study.conclusion, study.study_date, assignment, row.clinical_context)
+        stored = {k: v for k, v in row.result.items() if k != "selected_date"}
+        if fresh != {**stored, "approval_status": fresh["approval_status"]}:
+            continue
+        chosen = date.fromisoformat(selected)
+        if date.fromisoformat(fresh["earliest_date"]) <= chosen <= date.fromisoformat(fresh["latest_date"]):
+            return selected
+    return None

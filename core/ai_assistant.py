@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from typing import Any, Mapping, Protocol
+import re
 
 from .call_assistant import build_call_assistant
 from .models import Appointment, Route, Workspace
@@ -43,6 +44,12 @@ PROHIBITED_CLINICAL_MARKERS = (
     "отменить лечение",
 )
 PROHIBITED_FORMAT_MARKERS = ("http://", "https://", "<", ">")
+PROHIBITED_ASSERTIONS = re.compile(
+    r"диагноз|лечени|терапи|препарат|лекарств|дозиров|таблет|симптом|"
+    r"у\s+вас\s+(?:выявлен|обнаружен)|результат[ыа]?\s+(?:нормальн|плох|хорош|показыв)|"
+    r"не\s+опасн|срочн[оы]|экстренн|\b\d+\s*(?:мг|мл|mg|ml)\b",
+    re.I,
+)
 
 
 def build_provider_context(route: Route) -> dict[str, Any]:
@@ -91,6 +98,10 @@ def validate_provider_draft(payload: Mapping[str, Any]) -> dict[str, Any]:
         raise ScriptValidationError("Clinical recommendations are not allowed.")
     if any(marker in combined for marker in PROHIBITED_FORMAT_MARKERS):
         raise ScriptValidationError("Links and markup are not allowed.")
+    if PROHIBITED_ASSERTIONS.search(combined):
+        raise ScriptValidationError("Unsupported medical assertions are not allowed.")
+    if re.search(r"\b[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\+7|8)[\s()-]*\d[\d\s()-]{8,}", combined):
+        raise ScriptValidationError("Personal contact identifiers are not allowed.")
     return cleaned
 
 
@@ -104,7 +115,7 @@ def build_coordinator_assistant(route: Route, provider: CoordinatorScriptProvide
         digest = hashlib.sha256(json.dumps(build_provider_context(route), ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         saved = AIGeneration.objects.filter(workspace=route.workspace, route=route, kind="script", status="validated").order_by("-id").first()
         if saved and saved.result.get("context_hash") == digest:
-            return {**fallback, **saved.result}
+            return {**fallback, **saved.result, "review_required": saved.reviewed_at is None}
     if provider is None or route.workspace.kind != Workspace.Kind.DEMO:
         return fallback
     try:

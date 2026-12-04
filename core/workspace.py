@@ -11,6 +11,9 @@ from .models import Membership, Workspace
 def delete_demo_workspace(workspace):
     if workspace.kind != Workspace.Kind.DEMO:
         return
+    # Keep accounting evidence until a human has reconciled uncertain provider charges.
+    if workspace.ai_generations.filter(reservation_status__in=["held", "legacy_unverified"]).exists():
+        return
     workspace.routes.all().delete()
     workspace.slots.all().delete()
     workspace.specialists.all().delete()
@@ -29,6 +32,10 @@ def get_workspace(request, *, required=True):
     if request.user.is_authenticated:
         membership = Membership.objects.select_related("workspace").filter(user=request.user).first()
         workspace = membership.workspace if membership else None
+        if workspace and workspace.kind == Workspace.Kind.DEMO and workspace.expires_at and workspace.expires_at <= timezone.now():
+            if required:
+                raise DomainError("Срок демонстрационного пространства истёк.", code="workspace_expired", status_code=401)
+            return None
     if workspace is None:
         workspace_id = request.session.get("routeguard_workspace_id")
         if workspace_id:

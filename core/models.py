@@ -345,7 +345,18 @@ class AIGeneration(models.Model):
     duration_ms = models.PositiveIntegerField(default=0)
     error_code = models.CharField(max_length=40, blank=True)
     reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="ai_reviews")
+    source_hash = models.CharField(max_length=64, blank=True)
+    additional_tokens = models.PositiveIntegerField(default=0)
+    usage_details = models.JSONField(default=dict)
+    reservation_status = models.CharField(max_length=20, default="held")
+    reconciliation_note = models.CharField(max_length=240, blank=True)
+    reconciled_at = models.DateTimeField(null=True, blank=True)
+    reconciled_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="ai_reconciliations")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["workspace", "kind", "fingerprint"], name="uq_ai_generation_fingerprint")]
+
+
+from .clinical_models import GuidelineDocument, ClinicalDeadlineRule, MedicalReviewer, ClinicalDeadlineProposal  # noqa: E402,F401

@@ -3,6 +3,7 @@ import hashlib
 from datetime import timedelta
 
 from django.db import transaction
+from django.utils import timezone
 
 from .models import ActionKey, Appointment, ContactResult, Route, RouteStep, ScheduleSlot, Task
 from .services import audit, ensure_follow_up_task, priority_info
@@ -45,12 +46,12 @@ def _step_reason(workspace, route, step, now):
 
 @transaction.atomic
 def monitor_route(workspace, route_id):
-    route = Route.objects.select_for_update().filter(workspace=workspace, pk=route_id, status=Route.Status.ACTIVE).first()
+    route = Route.objects.select_for_update().filter(workspace=workspace, pk=route_id).first()
     if route is None:
         return []
     now = workspace.reference_now()
     events = []
-    for step in route.steps.filter(workspace=workspace).order_by("sequence"):
+    for step in route.steps.filter(workspace=workspace).order_by("sequence") if route.status == Route.Status.ACTIVE else []:
         reason = _step_reason(workspace, route, step, now)
         if not reason:
             continue
@@ -58,25 +59,53 @@ def monitor_route(workspace, route_id):
         state = f"step:{step.pk}:{reason}:{step.due_date}:{latest.pk if latest else 0}"
         events.append((reason, state, step))
     contact = route.contacts.filter(workspace=workspace).order_by("-created_at", "-id").first()
-    if contact and contact.outcome == ContactResult.Outcome.CALLBACK and contact.callback_at and contact.callback_at <= now:
+    if route.status == Route.Status.ACTIVE and contact and contact.outcome == ContactResult.Outcome.CALLBACK and contact.callback_at and contact.callback_at <= now:
         events.append(("callback", f"contact:{contact.pk}", None))
     results = []
+    live_keys = {hashlib.sha256(state.encode()).hexdigest() for _, state, _ in events}
+    markers = ActionKey.objects.select_for_update().filter(workspace=workspace, action=f"monitor:{route.pk}")
+    # A resolved episode stays in audit history. If the identical problem returns,
+    # resolved=True permits a new task; manually handled active episodes stay quiet.
+    for marker in markers:
+        if marker.key not in live_keys and not marker.response.get("resolved"):
+            marker.response = {**marker.response, "resolved": True}
+            marker.save(update_fields=["response"])
+    active_task_ids = {m.response.get("task_id") for m in markers if m.key in live_keys and not m.response.get("resolved")}
+    if route.status == Route.Status.ACTIVE and contact and contact.outcome == ContactResult.Outcome.CALLBACK:
+        # A newer future callback can intentionally reuse the same task as the
+        # previous due callback episode. Do not resolve the rescheduled task.
+        active_task_ids.update(route.tasks.filter(workspace=workspace, kind=Task.Kind.CALLBACK, status=Task.Status.OPEN).values_list("id", flat=True))
+    for marker in markers:
+        task_id = marker.response.get("task_id")
+        if marker.response.get("resolved") and task_id not in active_task_ids:
+            Task.objects.filter(workspace=workspace, route=route, pk=task_id, status=Task.Status.OPEN).update(status=Task.Status.DONE, completed_at=timezone.now())
     for reason, state, step in events:
         key = hashlib.sha256(state.encode()).hexdigest()
         marker, created = ActionKey.objects.get_or_create(workspace=workspace, action=f"monitor:{route.pk}", key=key)
-        if not created:
+        if not created and not marker.response.get("resolved"):
             continue
-        if reason in {"cancelled", "missed"}:
-            task = ensure_follow_up_task(workspace, route, reason)
+        if reason in {"cancelled", "missed", "no_booking", "no_slot"}:
+            task = route.tasks.filter(workspace=workspace, kind=Task.Kind.FOLLOW_UP, status=Task.Status.OPEN).first()
+            if task is None and reason in {"cancelled", "missed"}:
+                task = ensure_follow_up_task(workspace, route, reason)
+            elif task is None:
+                task = Task.objects.create(workspace=workspace, route=route, kind=Task.Kind.FOLLOW_UP,
+                    title=f"{REASONS[reason]}: {step.title}"[:240], assignee=route.assignee, due_at=now)
         else:
             kind = Task.Kind.CALLBACK if reason == "callback" else Task.Kind.REVIEW
             title = f"{REASONS[reason]}: {step.title}" if step else REASONS[reason]
-            task = route.tasks.filter(workspace=workspace, kind=kind, status=Task.Status.OPEN, title=title[:240]).first()
+            candidates = route.tasks.filter(workspace=workspace, kind=kind, status=Task.Status.OPEN)
+            task = candidates.first() if reason == "callback" else candidates.filter(title=title[:240]).first()
             if task is None:
                 task = Task.objects.create(workspace=workspace, route=route, kind=kind,
                     title=title[:240], assignee=route.assignee, due_at=now)
-        marker.response = {"task_id": task.pk, "reason": reason}
+        marker.response = {"task_id": task.pk, "reason": reason, "resolved": False}
         marker.save(update_fields=["response"])
         audit(workspace, route, "monitor_task", REASONS[reason], "Мониторинг маршрутов")
         results.append({"task_id": task.pk, "reason": reason, "priority": priority_info(route)})
+    # Close legacy service-created tasks once their route-level reason disappears.
+    if route.status != Route.Status.ACTIVE or not any(reason in {"cancelled", "missed", "no_booking", "no_slot"} for reason, _, _ in events):
+        route.tasks.filter(workspace=workspace, kind=Task.Kind.FOLLOW_UP, status=Task.Status.OPEN).update(status=Task.Status.DONE, completed_at=timezone.now())
+    if route.status != Route.Status.ACTIVE or not contact or contact.outcome != ContactResult.Outcome.CALLBACK:
+        route.tasks.filter(workspace=workspace, kind=Task.Kind.CALLBACK, status=Task.Status.OPEN).update(status=Task.Status.DONE, completed_at=timezone.now())
     return results

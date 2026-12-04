@@ -34,6 +34,16 @@ class LLMClientTests(SimpleTestCase):
         self.assertTrue(LLMClient(self.config()).health()["configured"])
         opener.assert_not_called()
 
+    @patch("core.llm_client.build_opener")
+    def test_usage_keeps_extra_billed_tokens_without_double_counting_reasoning(self, opener):
+        opener.return_value.open.return_value = self.response(usage={"prompt_tokens":30, "completion_tokens":12,
+            "total_tokens":47, "completion_tokens_details":{"reasoning_tokens":8},
+            "prompt_tokens_details":{"cached_tokens":10}})
+        result = LLMClient(self.config()).complete_json("Only JSON", {})
+        self.assertEqual(result.additional_tokens, 5)
+        self.assertEqual(result.completion_tokens, 12)
+        self.assertEqual(result.usage_details["completion_tokens_details"]["reasoning_tokens"], 8)
+
     def test_disabled_default(self):
         self.assertEqual(LLMClient(LLMConfig()).health()["status"], "disabled")
 

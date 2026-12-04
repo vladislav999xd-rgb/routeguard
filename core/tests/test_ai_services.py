@@ -6,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.test import TestCase, override_settings
 
-from core.ai_services import authorize, create_synthetic_study, generate, review
+from core.ai_services import authorize, create_synthetic_study, generate, review, extraction_source_hash
 from core.demo import create_qa_demo_workspace
 from core.exceptions import DomainError
 from core.llm_client import LLMError
@@ -137,7 +137,7 @@ class AIServicesTests(TestCase):
                           "depends_on": [], "dependency_quote": None, "condition": None})
         generation = AIGeneration.objects.create(workspace=self.workspace, user=self.user,
             study=study, kind="extraction", fingerprint="a" * 64, status="validated",
-            result={"assignments": items, "clarifications": []})
+            result={"assignments": items, "clarifications": []}, source_hash=extraction_source_hash(study))
         route = review(self.workspace, self.user, generation.pk, items)
         self.assertEqual(route.status, Route.Status.DRAFT)
         self.assertEqual([s.predecessor_sequences for s in route.steps.all()], [[], []])

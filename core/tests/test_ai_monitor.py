@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 
 from core.ai_monitor import monitor_route
-from core.ai_services import create_synthetic_study, review, synthetic_source
+from core.ai_services import create_synthetic_study, review, synthetic_source, extraction_source_hash
 from core.ai_extraction import validate_extraction
 from core.exceptions import DomainError
 from core.models import AIGeneration, Membership, Patient, Route, RouteStep, Service, Task, Workspace
@@ -58,7 +58,7 @@ class AIMonitorTests(TestCase):
         result = validate_extraction({"assignments": [item], "clarifications": []}, self.study.conclusion,
                                     {self.service.pk: self.service.name}, self.study.study_date)
         row = AIGeneration.objects.create(workspace=self.workspace, user=user, study=self.study,
-                    kind="extraction", fingerprint="a" * 64, status="validated", result=result)
+                    kind="extraction", fingerprint="a" * 64, status="validated", result=result, source_hash=extraction_source_hash(self.study))
         route = review(self.workspace, user, row.pk, [item])
         self.assertEqual(route.status, "draft")
         self.assertEqual(route.steps.get().predecessor_sequences, [])

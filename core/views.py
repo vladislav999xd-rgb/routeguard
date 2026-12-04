@@ -489,6 +489,8 @@ def appointment_status(request, appointment_id):
         route.save(update_fields=["status", "attention_reason", "return_reason"])
         ensure_follow_up_task(workspace, route, target, route.assignee)
         audit(workspace, route, f"appointment_{target}", f"Запись: {appointment.get_status_display()}", author_name(workspace, request.user))
+        from .ai_monitor import monitor_route
+        monitor_route(workspace, route.pk)
     return Response({"ok": True})
 
 
@@ -504,6 +506,9 @@ def demo_advance(request):
     workspace.demo_date += timedelta(days=days)
     workspace.save(update_fields=["demo_date"])
     audit(workspace, None, "demo_advanced", f"Условная дата сдвинута на {days} дн.", "Гость деморежима")
+    from .ai_monitor import monitor_route
+    for route_id in workspace.routes.filter(status=Route.Status.ACTIVE).values_list("id", flat=True):
+        monitor_route(workspace, route_id)
     return Response(session_payload(request, workspace))
 
 
