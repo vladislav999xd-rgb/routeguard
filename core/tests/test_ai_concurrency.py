@@ -8,7 +8,7 @@ from unittest import skipUnless
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.db import close_old_connections, connection
+from django.db import close_old_connections, connection, connections
 from django.test import TransactionTestCase, override_settings
 
 from core.ai_extraction import SYSTEM_PROMPT
@@ -36,7 +36,9 @@ class PostgreSQLConcurrencyTests(TransactionTestCase):
                 barrier.wait(timeout=10)
                 return fn(n)
             finally:
-                close_old_connections()
+                # Each worker owns a thread-local persistent connection (CONN_MAX_AGE=60).
+                # It must close it, not merely discard connections old enough to expire.
+                connections.close_all()
         with ThreadPoolExecutor(max_workers=2) as pool:
             return list(pool.map(worker, range(2)))
 

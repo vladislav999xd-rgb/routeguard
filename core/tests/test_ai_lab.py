@@ -7,6 +7,8 @@ from core.models import Membership, AIBudget
 from core.ai_services import generate
 from types import SimpleNamespace
 from unittest.mock import patch
+from django.core.management import call_command
+from io import StringIO
 
 
 class LabTests(SimpleTestCase):
@@ -26,6 +28,19 @@ class LabTests(SimpleTestCase):
 
 
 class ScriptExperimentTests(TestCase):
+    @override_settings(AI_ENABLED=False, AI_MODEL="mock")
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_comparison_estimates_all_domains_without_network(self, transport):
+        workspace = create_demo_workspace()
+        user = get_user_model().objects.create_user("estimate", is_staff=True)
+        Membership.objects.create(workspace=workspace, user=user, role="admin")
+        for kind in ("extraction", "script", "clinical_context"):
+            output = StringIO()
+            call_command("compare_ai_models", workspace=str(workspace.pk), username=user.username, models=["mock"], kind=kind, split="control", stdout=output)
+            self.assertIn('"execute": false', output.getvalue())
+        transport.assert_not_called()
+        self.assertFalse(workspace.ai_generations.exists())
+
     @override_settings(AI_ENABLED=True, AI_MODEL="mock", AI_SCRIPT_MODEL="mock", AI_DAILY_TOKEN_BUDGET=1000000, AI_PROJECT_TOKEN_BUDGET=1000000)
     @patch("core.ai_services.LLMClient.generate_json")
     def test_server_owned_script_contexts_use_shared_budget_and_cache(self, transport):

@@ -60,9 +60,9 @@ def synthetic_source(study):
     expected = {f"DEMO-{s['code']}-STUDY": s.get("conclusion", STANDARD_CONCLUSION) for s in SCENARIOS}
     expected[f"AI-DEMO-{study.patient_id}"] = synthetic_conclusion()
     if study.uid.startswith("AI-LAB-"):
-        from .ai_lab import scenarios
-        for case in scenarios():
-            if study.uid == f"AI-LAB-{case['id']}-{study.patient_id}" and study.study_date.isoformat() == case["reference_date"]:
+        from .ai_lab import scenarios, clinical_scenarios
+        for case in scenarios() + clinical_scenarios():
+            if study.uid == f"AI-LAB-{case['id']}-{study.patient_id}" and study.study_date.isoformat() == case.get("reference_date", "2026-12-04"):
                 expected[study.uid] = case["source"]
                 break
     if study.workspace.kind != Workspace.Kind.DEMO or expected.get(study.uid) != study.conclusion:
