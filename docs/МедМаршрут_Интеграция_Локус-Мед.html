@@ -1,0 +1,693 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>МедМаршрут — подготовка интеграции с МИС Локус-Мед</title>
+  <style>
+    :root {
+      --ink: #19231f;
+      --muted: #68766f;
+      --line: #dce5df;
+      --paper: #ffffff;
+      --soft: #f2f6f3;
+      --sage: #dfeae3;
+      --green: #246b50;
+      --green-dark: #143e30;
+      --amber: #a46416;
+      --red: #a43d3d;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      color: var(--ink);
+      background: #e9eeeb;
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 10.2pt;
+      line-height: 1.45;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    @page {
+      size: A4;
+      margin: 13mm 15mm 15mm;
+    }
+
+    a { color: var(--green); text-decoration: none; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { font-size: 28pt; line-height: 1.06; letter-spacing: -0.6px; }
+    h2 { font-size: 19pt; line-height: 1.15; letter-spacing: -0.2px; margin-bottom: 7mm; }
+    h3 { font-size: 11.5pt; margin-bottom: 2mm; }
+
+    .page {
+      background: var(--paper);
+      break-after: page;
+      page-break-after: always;
+      min-height: 267mm;
+      padding: 0;
+      position: relative;
+    }
+
+    .page:last-child { break-after: auto; page-break-after: auto; }
+
+    .cover {
+      min-height: 267mm;
+      padding: 18mm 16mm 15mm;
+      color: #fff;
+      background:
+        radial-gradient(circle at 85% 18%, rgba(172, 207, 188, .28), transparent 25%),
+        linear-gradient(140deg, #10271f 0%, #173c2e 55%, #245941 100%);
+      overflow: hidden;
+    }
+
+    .cover::after {
+      content: "";
+      position: absolute;
+      width: 110mm;
+      height: 110mm;
+      border: 1px solid rgba(255,255,255,.12);
+      border-radius: 50%;
+      right: -35mm;
+      bottom: -25mm;
+      box-shadow: 0 0 0 18mm rgba(255,255,255,.025), 0 0 0 36mm rgba(255,255,255,.018);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 4mm;
+      font-weight: 700;
+      letter-spacing: .2px;
+    }
+
+    .brand-mark {
+      width: 11mm;
+      height: 11mm;
+      border: 1.5px solid rgba(255,255,255,.8);
+      border-radius: 3mm;
+      display: grid;
+      place-items: center;
+      font-size: 15pt;
+    }
+
+    .eyebrow {
+      text-transform: uppercase;
+      letter-spacing: 1.6px;
+      font-size: 8.2pt;
+      font-weight: 700;
+      color: var(--green);
+      margin-bottom: 3mm;
+    }
+
+    .cover .eyebrow { color: #b9d6c6; margin-top: 55mm; }
+    .cover h1 { max-width: 150mm; margin-bottom: 8mm; }
+    .cover .lead { max-width: 135mm; color: #dce9e2; font-size: 13pt; }
+
+    .cover-meta {
+      position: absolute;
+      left: 16mm;
+      bottom: 17mm;
+      display: flex;
+      gap: 12mm;
+      color: #c8d9d0;
+      font-size: 9pt;
+    }
+
+    .content { padding-top: 4mm; }
+
+    .topline {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 4mm;
+      margin-bottom: 9mm;
+      border-bottom: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 8.5pt;
+    }
+
+    .topline strong { color: var(--green-dark); }
+
+    .lead-box {
+      background: var(--green-dark);
+      color: white;
+      padding: 7mm;
+      border-radius: 4mm;
+      font-size: 12pt;
+      margin-bottom: 8mm;
+    }
+
+    .lead-box strong { color: #cde3d6; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5mm;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4mm;
+    }
+
+    .card {
+      border: 1px solid var(--line);
+      border-radius: 4mm;
+      padding: 5mm;
+      break-inside: avoid;
+    }
+
+    .card.soft { background: var(--soft); border-color: transparent; }
+    .card.sage { background: var(--sage); border-color: transparent; }
+    .card h3 { color: var(--green-dark); }
+    .card p:last-child, .card ul:last-child { margin-bottom: 0; }
+
+    .number {
+      width: 8mm;
+      height: 8mm;
+      display: inline-grid;
+      place-items: center;
+      background: var(--green);
+      color: white;
+      border-radius: 50%;
+      font-size: 8.5pt;
+      font-weight: 700;
+      margin-bottom: 3mm;
+    }
+
+    ul, ol { padding-left: 5mm; margin-top: 2mm; margin-bottom: 4mm; }
+    li { margin-bottom: 1.3mm; }
+
+    .checklist { list-style: none; padding: 0; }
+    .checklist li { position: relative; padding-left: 7mm; margin-bottom: 2.2mm; }
+    .checklist li::before {
+      content: "✓";
+      position: absolute;
+      left: 0;
+      top: 0;
+      color: var(--green);
+      font-weight: 800;
+    }
+
+    .warning {
+      border-left: 4px solid var(--amber);
+      background: #fff6e8;
+      padding: 4mm 5mm;
+      margin: 5mm 0;
+      break-inside: avoid;
+    }
+
+    .stop {
+      border-left: 4px solid var(--red);
+      background: #fff0f0;
+      padding: 4mm 5mm;
+      margin: 5mm 0;
+      break-inside: avoid;
+    }
+
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 3mm;
+      margin: 7mm 0;
+    }
+
+    .flow-item {
+      position: relative;
+      padding: 4mm 3mm;
+      background: var(--soft);
+      border-radius: 3mm;
+      text-align: center;
+      font-size: 8.5pt;
+      min-height: 22mm;
+      display: grid;
+      align-content: center;
+    }
+
+    .flow-item:not(:last-child)::after {
+      content: "→";
+      position: absolute;
+      right: -3.2mm;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--green);
+      font-weight: 800;
+      z-index: 2;
+    }
+
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 4mm 0;
+      break-inside: avoid;
+    }
+
+    .data-table th, .data-table td {
+      border-bottom: 1px solid var(--line);
+      padding: 2.8mm 2mm;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    .data-table th {
+      color: var(--green-dark);
+      background: var(--soft);
+      font-size: 8.5pt;
+    }
+
+    .data-table td:first-child { font-weight: 650; width: 35%; }
+
+    .quote {
+      background: var(--soft);
+      border-radius: 4mm;
+      padding: 7mm;
+      white-space: pre-line;
+      font-size: 9.2pt;
+      line-height: 1.5;
+      break-inside: avoid;
+    }
+
+    .source-list {
+      font-size: 8.5pt;
+      color: var(--muted);
+    }
+
+    .source-list li { margin-bottom: 3mm; }
+
+    .tag {
+      display: inline-block;
+      border-radius: 99px;
+      padding: 1.2mm 3mm;
+      margin: 0 1mm 1mm 0;
+      font-size: 7.8pt;
+      font-weight: 650;
+      color: var(--green-dark);
+      background: var(--sage);
+    }
+
+    .footer-note {
+      margin-top: 8mm;
+      padding-top: 4mm;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 8pt;
+    }
+
+    @media print {
+      html, body { background: white; }
+      .page { min-height: 267mm; }
+    }
+  </style>
+</head>
+<body>
+
+  <section class="page cover">
+    <div class="brand"><div class="brand-mark">М</div><span>МедМаршрут</span></div>
+    <div class="eyebrow">Материалы к технической встрече</div>
+    <h1>Подготовка интеграции с МИС «Локус-Мед»</h1>
+    <p class="lead">Что уже известно, какие сведения необходимо запросить у клиники и разработчика МИС, и как безопасно организовать первый пилот.</p>
+    <div class="cover-meta">
+      <span>Клиника Тюменского ГМУ</span>
+      <span>23 ноября 2026 года</span>
+      <span>Рабочий документ</span>
+    </div>
+  </section>
+
+  <section class="page content">
+    <div class="topline"><strong>МедМаршрут</strong><span>01 · Краткий вывод</span></div>
+    <div class="eyebrow">Главное</div>
+    <h2>С чего начинать интеграцию</h2>
+
+    <div class="lead-box"><strong>«МедИнфоЦентр»</strong> — разработчик, а <strong>«Локус-Мед»</strong> — медицинская информационная система. Интеграция, судя по открытым материалам, возможна, но полный API не опубликован: доступ необходимо согласовывать с клиникой и разработчиком МИС.</div>
+
+    <div class="grid-3">
+      <div class="card soft"><div class="number">1</div><h3>Проверить возможности</h3><p>Уточнить версию Локус-Мед, подключённые модули и наличие API.</p></div>
+      <div class="card soft"><div class="number">2</div><h3>Понять данные</h3><p>Выяснить, как хранятся рекомендации врача, сроки, записи и факты посещения.</p></div>
+      <div class="card soft"><div class="number">3</div><h3>Запустить пилот</h3><p>Начать с тестового контура, одного направления и минимального набора данных.</p></div>
+    </div>
+
+    <div class="warning"><strong>Важно:</strong> Локус-Мед уже заявляет электронное расписание, интернет-запись, SMS-информирование и терминал самозаписи. Перед разработкой необходимо убедиться, что МедМаршрут не дублирует уже подключённый модуль.</div>
+
+    <h3>Текущая роль МедМаршрута</h3>
+    <p>Система не заменяет МИС и не принимает медицинских решений. Её задача — обнаружить организационный разрыв между назначенным врачом следующим этапом и фактической записью или выполнением, после чего сформировать задачу координатору.</p>
+
+    <div class="flow">
+      <div class="flow-item">Рекомендация врача</div>
+      <div class="flow-item">Установленный срок</div>
+      <div class="flow-item">Проверка записи</div>
+      <div class="flow-item">Задача координатору</div>
+      <div class="flow-item">Фиксация результата</div>
+    </div>
+
+    <div class="stop"><strong>Не запрашиваем на первом этапе:</strong> диагнозы, результаты исследований, полное содержание медицинской карты и прямой пароль к базе данных.</div>
+  </section>
+
+  <section class="page content">
+    <div class="topline"><strong>МедМаршрут</strong><span>02 · Что найдено в открытых источниках</span></div>
+    <div class="eyebrow">Подтверждённые сведения</div>
+    <h2>Что известно о МедИнфоЦентре и Локус-Мед</h2>
+
+    <div class="grid-2">
+      <div class="card sage">
+        <h3>Разработчик и продукт</h3>
+        <p>МедИнфоЦентр занимается медицинскими информационными решениями. Разработка Локус-Мед началась в Тюмени в 2005 году на платформе Microsoft .NET.</p>
+      </div>
+      <div class="card sage">
+        <h3>Российское программное обеспечение</h3>
+        <p>На официальной странице указана реестровая запись Локус-Мед №3857 от 16 августа 2017 года.</p>
+      </div>
+    </div>
+
+    <h3 style="margin-top:7mm">Заявленные направления и модули</h3>
+    <p>
+      <span class="tag">Электронная медицинская карта</span>
+      <span class="tag">Электронное расписание</span>
+      <span class="tag">Интернет-запись</span>
+      <span class="tag">SMS-информирование</span>
+      <span class="tag">Терминал самозаписи</span>
+      <span class="tag">Диспансерный учёт</span>
+      <span class="tag">Лабораторная диагностика</span>
+      <span class="tag">Лучевая диагностика</span>
+      <span class="tag">Взаимодействие с ЕГИСЗ</span>
+      <span class="tag">Финансовая аналитика</span>
+    </p>
+
+    <div class="card soft" style="margin-top:6mm">
+      <h3>Признак наличия интеграционного интерфейса</h3>
+      <p>В инструкции стороннего сервиса МедФлекс для подключения Локус-Мед указано, что URL онлайн-записи и токен API необходимо получить у разработчика МИС. Это подтверждает практическую возможность интеграции, но не раскрывает состав методов и условия доступа.</p>
+    </div>
+
+    <h3 style="margin-top:7mm">Чего нет в открытом доступе</h3>
+    <div class="grid-2">
+      <ul class="checklist">
+        <li>полной документации API;</li>
+        <li>описания методов и форматов;</li>
+        <li>публичной песочницы;</li>
+        <li>информации о webhooks;</li>
+      </ul>
+      <ul class="checklist">
+        <li>стоимости подключения;</li>
+        <li>конфигурации клиники Тюменского ГМУ;</li>
+        <li>версии установленной МИС;</li>
+        <li>перечня включённых модулей.</li>
+      </ul>
+    </div>
+
+    <div class="footer-note">Вывод основан только на общедоступных материалах. Фактические возможности конкретной установки подтверждаются клиникой и МедИнфоЦентром.</div>
+  </section>
+
+  <section class="page content">
+    <div class="topline"><strong>МедМаршрут</strong><span>03 · Вопросы клинике</span></div>
+    <div class="eyebrow">Техническое обследование</div>
+    <h2>Что запросить у ИТ-службы клиники</h2>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="number">1</div>
+        <h3>Конфигурация</h3>
+        <ul>
+          <li>точная версия Локус-Мед;</li>
+          <li>место размещения серверов;</li>
+          <li>включённые модули;</li>
+          <li>дополнительные МИС и региональные системы;</li>
+          <li>ответственный за сопровождение.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="number">2</div>
+        <h3>Интеграция</h3>
+        <ul>
+          <li>наличие документированного API;</li>
+          <li>тестовый контур и синтетические данные;</li>
+          <li>порядок получения токена;</li>
+          <li>лицензия или отдельный модуль;</li>
+          <li>технический контакт МедИнфоЦентра.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="number">3</div>
+        <h3>Рекомендации врача</h3>
+        <ul>
+          <li>структурированные поля или свободный текст;</li>
+          <li>тип и код следующего этапа;</li>
+          <li>рекомендуемый срок;</li>
+          <li>отмена или изменение врачом;</li>
+          <li>возможность получить данные без диагноза.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="number">4</div>
+        <h3>Записи и посещения</h3>
+        <ul>
+          <li>создание, перенос и отмена записи;</li>
+          <li>статус подтверждения;</li>
+          <li>неявка пациента;</li>
+          <li>факт состоявшегося приёма;</li>
+          <li>связь записи с рекомендацией.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="number">5</div>
+        <h3>Обновления</h3>
+        <ul>
+          <li>webhooks или периодический опрос;</li>
+          <li>задержка появления данных;</li>
+          <li>ограничения запросов;</li>
+          <li>обработка недоступности МИС;</li>
+          <li>защита от повторных задач.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="number">6</div>
+        <h3>Идентификация</h3>
+        <ul>
+          <li>постоянный ID пациента;</li>
+          <li>единый ID между филиалами;</li>
+          <li>обработка дублей и объединений;</li>
+          <li>обезличенный идентификатор;</li>
+          <li>минимально необходимый набор полей.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="page content">
+    <div class="topline"><strong>МедМаршрут</strong><span>04 · Данные и безопасность</span></div>
+    <div class="eyebrow">Минимизация данных</div>
+    <h2>Какие данные нужны для первого пилота</h2>
+
+    <table class="data-table">
+      <thead><tr><th>Сущность</th><th>Минимальные поля</th><th>Назначение</th></tr></thead>
+      <tbody>
+        <tr><td>Пациент</td><td>Внутренний или обезличенный ID</td><td>Связать этапы одного маршрута без передачи диагноза.</td></tr>
+        <tr><td>Рекомендация</td><td>ID, тип этапа, дата создания, срок, статус</td><td>Понять, какой организационный шаг ожидается.</td></tr>
+        <tr><td>Запись</td><td>ID, услуга, врач, дата, статус</td><td>Проверить, создана ли запись и актуальна ли она.</td></tr>
+        <tr><td>Посещение</td><td>ID записи, факт выполнения, дата</td><td>Отличить запланированный этап от завершённого.</td></tr>
+        <tr><td>Задача</td><td>Причина, срок, ответственный, результат</td><td>Организовать работу координатора и аудит.</td></tr>
+      </tbody>
+    </table>
+
+    <div class="card sage" style="margin-top:6mm">
+      <h3>Пример минимального события</h3>
+      <p style="font-family:Consolas,monospace;font-size:8.8pt;margin:0">patient_id: P-0187<br>recommendation_id: R-5321<br>step_code: FOLLOW_UP<br>due_date: 2026-11-30<br>appointment_id: null<br>status: no_appointment</p>
+    </div>
+
+    <h3 style="margin-top:7mm">Требования информационной безопасности</h3>
+    <div class="grid-2">
+      <ul class="checklist">
+        <li>отдельная сервисная учётная запись;</li>
+        <li>минимальные права доступа;</li>
+        <li>TLS, VPN или разрешённые IP;</li>
+        <li>журнал всех обращений к данным;</li>
+        <li>раздельные тестовый и рабочий контуры;</li>
+      </ul>
+      <ul class="checklist">
+        <li>сроки хранения и удаления;</li>
+        <li>резервное копирование;</li>
+        <li>порядок реагирования на инцидент;</li>
+        <li>согласование внешних ИИ-сервисов;</li>
+        <li>запрет реальных данных в демонстрации.</li>
+      </ul>
+    </div>
+
+    <div class="stop"><strong>Принцип:</strong> медицинские сведения не должны передаваться внешнему ИИ по умолчанию. Для первоначального пилота достаточно структурированных организационных статусов.</div>
+
+  </section>
+
+  <section class="page content">
+    <div class="topline"><strong>МедМаршрут</strong><span>05 · Вопросы разработчику МИС</span></div>
+    <div class="eyebrow">МедИнфоЦентр</div>
+    <h2>Что необходимо получить от разработчика Локус-Мед</h2>
+
+    <div class="warning"><strong>Предпочтительная схема:</strong> API Локус-Мед → отдельный токен → ограниченный набор методов → журналирование. Прямое подключение к рабочей базе данных МИС не рекомендуется.</div>
+
+    <div class="grid-2">
+      <div class="card soft">
+        <h3>Документация</h3>
+        <ul>
+          <li>версия и назначение API;</li>
+          <li>методы и схемы запросов;</li>
+          <li>справочник статусов;</li>
+          <li>ошибки и повторные запросы;</li>
+          <li>ограничения частоты.</li>
+        </ul>
+      </div>
+      <div class="card soft">
+        <h3>Доступ</h3>
+        <ul>
+          <li>тестовый URL;</li>
+          <li>тестовый токен;</li>
+          <li>способ авторизации;</li>
+          <li>IP-фильтрация или VPN;</li>
+          <li>порядок перехода в production.</li>
+        </ul>
+      </div>
+      <div class="card soft">
+        <h3>Методы</h3>
+        <ul>
+          <li>рекомендации и сроки;</li>
+          <li>расписание и записи;</li>
+          <li>переносы и отмены;</li>
+          <li>факты посещений;</li>
+          <li>задачи и результаты контакта.</li>
+        </ul>
+      </div>
+      <div class="card soft">
+        <h3>Организация работ</h3>
+        <ul>
+          <li>стоимость подключения;</li>
+          <li>необходимость доработки;</li>
+          <li>сроки предоставления доступа;</li>
+          <li>технический ответственный;</li>
+          <li>поддержка во время пилота.</li>
+        </ul>
+      </div>
+    </div>
+
+  </section>
+
+  <section class="page content">
+    <div class="topline"><strong>МедМаршрут</strong><span>05.1 · Участники интеграции</span></div>
+    <div class="eyebrow">Зоны ответственности</div>
+    <h2>Кто и какие решения принимает</h2>
+    <table class="data-table">
+      <thead><tr><th>Участник</th><th>Что подтверждает</th></tr></thead>
+      <tbody>
+        <tr><td>Главный врач</td><td>Какие этапы контролировать и когда маршрут считается незавершённым.</td></tr>
+        <tr><td>Регистратура / координаторы</td><td>Как создаются записи, обрабатываются отмены и фиксируются звонки.</td></tr>
+        <tr><td>ИТ-служба клиники</td><td>Архитектуру, сеть, учётные записи, тестовый контур и эксплуатацию.</td></tr>
+        <tr><td>Информационная безопасность</td><td>Допустимые данные, размещение, доступы, журналы и хранение.</td></tr>
+        <tr><td>МедИнфоЦентр</td><td>Возможности API, форматы, лицензирование и техническую поддержку.</td></tr>
+        <tr><td>Команда МедМаршрута</td><td>Логику выявления разрыва, интерфейс задач, аудит и безопасную интеграцию.</td></tr>
+      </tbody>
+    </table>
+
+    <div class="lead-box" style="margin-top:10mm"><strong>Ключевой принцип:</strong> техническая интеграция не определяет медицинскую логику. Критерии незавершённого маршрута утверждает клиника, а МедМаршрут реализует согласованные правила.</div>
+  </section>
+
+  <section class="page content">
+    <div class="topline"><strong>МедМаршрут</strong><span>06 · Пилот</span></div>
+    <div class="eyebrow">Безопасный старт</div>
+    <h2>Предлагаемый порядок пилотного запуска</h2>
+
+    <div class="flow">
+      <div class="flow-item">Техническая встреча</div>
+      <div class="flow-item">Тестовый контур</div>
+      <div class="flow-item">Чтение статусов</div>
+      <div class="flow-item">Проверка задач</div>
+      <div class="flow-item">Оценка результата</div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card sage">
+        <h3>Ограниченный масштаб</h3>
+        <ul>
+          <li>одно клиническое направление;</li>
+          <li>один–три врача;</li>
+          <li>синтетические данные на техническом этапе;</li>
+          <li>режим только чтения в начале;</li>
+          <li>ручное подтверждение действий.</li>
+        </ul>
+      </div>
+      <div class="card sage">
+        <h3>Критерии оценки</h3>
+        <ul>
+          <li>точность обнаружения отсутствующей записи;</li>
+          <li>отсутствие повторных задач;</li>
+          <li>корректность отмен и переносов;</li>
+          <li>время появления новых данных;</li>
+          <li>понятность задачи координатору.</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3 style="margin-top:8mm">Условия перехода к реальным данным</h3>
+    <ol>
+      <li>Клиника письменно подтверждает цель и состав обработки.</li>
+      <li>МедИнфоЦентр предоставляет документированный тестовый доступ.</li>
+      <li>Согласованы модель прав, журналирование и место размещения.</li>
+      <li>Проведено тестирование на синтетических данных.</li>
+      <li>Назначены ответственные за остановку и восстановление интеграции.</li>
+    </ol>
+
+    <div class="warning"><strong>Результат первой встречи:</strong> не «дать доступ к базе», а назначить ответственных, получить документацию API и согласовать небольшой тестовый сценарий.</div>
+  </section>
+
+  <section class="page content">
+    <div class="topline"><strong>МедМаршрут</strong><span>07 · Готовое обращение</span></div>
+    <div class="eyebrow">Можно направить клинике</div>
+    <h2>Запрос на техническое обсуждение</h2>
+
+    <div class="quote">Здравствуйте!
+
+Команда проекта «МедМаршрут» рассматривает пилотную интеграцию с МИС «Локус-Мед». Задача системы — выявлять случаи, когда врач рекомендовал следующий этап, но соответствующая запись или факт выполнения отсутствуют, и формировать организационную задачу координатору. МедМаршрут не принимает медицинских решений и не заменяет врача.
+
+Просим сообщить точную версию и конфигурацию Локус-Мед, перечень подключённых модулей, наличие интеграционного API и тестового контура. Для пилота необходимо получать обезличенный идентификатор пациента, структурированную рекомендацию и её срок, сведения о записи, отмене, переносе и факте посещения. Также просим уточнить возможность формирования задач и передачи результата контакта обратно в Локус-Мед.
+
+На первом этапе доступ к диагнозам, результатам исследований и полному содержанию медицинской карты не требуется. Просим назначить технических представителей клиники и МедИнфоЦентра для обсуждения архитектуры, информационной безопасности и условий пилота.</div>
+
+    <h3 style="margin-top:8mm">Минимальный результат ответа</h3>
+    <div class="grid-2">
+      <ul class="checklist">
+        <li>версия и модули Локус-Мед;</li>
+        <li>контакт МедИнфоЦентра;</li>
+        <li>наличие API;</li>
+      </ul>
+      <ul class="checklist">
+        <li>описание хранения рекомендаций;</li>
+        <li>доступность тестового контура;</li>
+        <li>ответственный от клиники.</li>
+      </ul>
+    </div>
+
+    <div class="footer-note">Документ предназначен для предварительного технического обсуждения и не является техническим заданием, договором или юридическим заключением.</div>
+  </section>
+
+  <section class="page content">
+    <div class="topline"><strong>МедМаршрут</strong><span>08 · Источники</span></div>
+    <div class="eyebrow">Открытые материалы</div>
+    <h2>Использованные источники</h2>
+
+    <ol class="source-list">
+      <li><strong>МедИнфоЦентр — история компании.</strong><br><a href="https://www.medinfocenter.ru/about/history/">https://www.medinfocenter.ru/about/history/</a></li>
+      <li><strong>МедИнфоЦентр — направления и решения.</strong><br><a href="https://www.medinfocenter.ru/about/">https://www.medinfocenter.ru/about/</a></li>
+      <li><strong>Локус-Мед — официальная страница продукта.</strong><br><a href="https://www.medinfocenter.ru/products/lokus-med/">https://www.medinfocenter.ru/products/lokus-med/</a></li>
+      <li><strong>МедФлекс — инструкция подключения МИС Локус-Мед к онлайн-записи.</strong><br><a href="https://help.medflex.me/lokus-med/">https://help.medflex.me/lokus-med/</a></li>
+      <li><strong>Across — пример интеграций с решениями МедИнфоЦентра.</strong><br><a href="https://across.ru/node/294">https://across.ru/node/294</a></li>
+    </ol>
+
+    <div class="card soft" style="margin-top:10mm">
+      <h3>Ограничение</h3>
+      <p>В открытом доступе не обнаружены полная документация API, тестовый контур, стоимость подключения и конфигурация Локус-Мед в клинике Тюменского ГМУ. Эти сведения необходимо получить непосредственно у клиники и МедИнфоЦентра.</p>
+    </div>
+
+    <div class="lead-box" style="margin-top:18mm"><strong>Следующий шаг:</strong> провести совместную техническую встречу клиники, МедИнфоЦентра и команды МедМаршрута.</div>
+  </section>
+
+</body>
+</html>
