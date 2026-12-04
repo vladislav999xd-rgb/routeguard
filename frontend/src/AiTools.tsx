@@ -25,7 +25,7 @@ export function AiStudyWorkflow({ patientId }: { patientId: number }) {
     catch (reason) { setError((reason as Error).message) }
     finally { setBusy(false) }
   }
-  return <section className="panel"><h2>Маршрут из синтетического заключения</h2><p className="muted">Подготовьте демонстрационное заключение, извлеките назначения и проверьте цитаты. Подтверждение создаёт черновик маршрута.</p>{!study && <button className="button secondary" disabled={busy} onClick={create}>{busy ? 'Подготовка…' : 'Подготовить синтетическое заключение'}</button>}{error && <p className="form-message error" role="alert">{error}</p>}{study && <AiExtractionAction studyId={study.id} source={study.conclusion} allowReview />}</section>
+  return <section className="panel" data-testid="ai-study-workflow"><h2>Маршрут из синтетического заключения</h2><p className="muted">Подготовьте демонстрационное заключение, извлеките назначения и проверьте цитаты. Подтверждение создаёт черновик маршрута.</p>{!study && <button className="button secondary" disabled={busy} onClick={create}>{busy ? 'Подготовка…' : 'Подготовить синтетическое заключение'}</button>}{error && <p className="form-message error" role="alert">{error}</p>}{study && <AiExtractionAction studyId={study.id} source={study.conclusion} allowReview />}</section>
 }
 export function AiExtractionAction({ studyId, source, allowReview = false }: { studyId: number; source: string; allowReview?: boolean }) {
   const [generation, setGeneration] = useState<Generation | null>(null)

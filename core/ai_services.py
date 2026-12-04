@@ -97,9 +97,9 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
     control = AIWorkspaceSettings.objects.filter(workspace=workspace).first()
     if control and not control.enabled:
         raise DomainError("ИИ выключен администратором демонстрации.", code="ai_disabled")
-    if kind not in {"script", "extraction", "clinical_context", "probe"}:
+    if kind not in {"script", "extraction", "clinical_context", "probe", "lab_script"}:
         raise DomainError("Неизвестный тип запроса.")
-    if kind != "probe":
+    if kind not in {"probe", "lab_script"}:
         source = obj.study if kind == "script" else obj
         if obj.workspace_id != workspace.pk or source.workspace_id != workspace.pk:
             raise DomainError("Источник не найден в текущем пространстве.", status_code=404)
@@ -110,8 +110,15 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         context = {"synthetic": True, "instruction": "Return JSON: {\"status\": \"ok\"}"}
         system = 'Return exactly the JSON object {"status":"ok"}. This is a synthetic connectivity diagnostic.'
         model = settings.AI_MODEL
-    elif kind == "script":
-        context = build_provider_context(obj)
+    elif kind in {"script", "lab_script"}:
+        if kind == "lab_script":
+            from .ai_lab import script_scenarios
+            case = next((c for c in script_scenarios() if c["id"] == getattr(obj, "pk", None)), None)
+            if case is None:
+                raise DomainError("Неизвестный синтетический сценарий лаборатории.")
+            context = {**case["context"], "approved_steps": [{"title": "Повторный приём", "due_date": "2026-12-18", "status": "pending", "confirmation_required": False}]}
+        else:
+            context = build_provider_context(obj)
         # Restrict generated calls to the seeded organisational vocabulary.
         safe_titles = {"Консультация по результатам", "Дополнительное исследование", "Повторный приём", "Контрольное исследование"}
         for step in context["approved_steps"]:
@@ -131,7 +138,7 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         system = SYSTEM_PROMPT
         model = settings.AI_EXTRACTION_MODEL
     if control and kind != "probe":
-        model = (control.script_model if kind == "script" else control.extraction_model) or model
+        model = (control.script_model if kind in {"script", "lab_script"} else control.extraction_model) or model
     raw = json.dumps(context, ensure_ascii=False, sort_keys=True)
     if len(raw) > settings.AI_MAX_INPUT_CHARS:
         raise DomainError("Входной текст превышает лимит.")
@@ -196,9 +203,9 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
             if result.payload != {"status": "ok"}:
                 raise ValueError("Invalid diagnostic reply")
             row.result = {"status": "available", "message": "Модель ответила на диагностический запрос."}
-        elif kind == "script":
+        elif kind in {"script", "lab_script"}:
             draft = validate_provider_draft(result.payload)
-            row.result = {**build_call_assistant(obj), **draft, "source": "provider_draft", "review_required": True,
+            row.result = {**(build_call_assistant(obj) if kind == "script" else {}), **draft, "source": "provider_draft", "review_required": True,
                 "full_text": "\n\n".join([draft["opening"], *draft["questions"], draft["offer"], draft["closing"]]),
                 "context_hash": hashlib.sha256(raw.encode()).hexdigest()}
         elif kind == "clinical_context":

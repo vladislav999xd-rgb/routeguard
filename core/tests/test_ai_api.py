@@ -46,6 +46,17 @@ class AIAPITests(TestCase):
         self.workspace.save(update_fields=["expires_at"])
         self.assertEqual(self.client.get("/api/ai/").status_code, 401)
         self.assertEqual(self.client.post(f"/api/ai/study/{self.workspace.studies.first().id}/extract/").status_code, 401)
+        self.assertTrue(type(self.workspace).objects.filter(pk=self.workspace.pk).exists())
+
+    def test_expired_guest_get_does_not_delete_workspace(self):
+        self.workspace.expires_at = timezone.now() - timedelta(seconds=1)
+        self.workspace.save(update_fields=["expires_at"])
+        guest = APIClient()
+        session = guest.session
+        session["routeguard_workspace_id"] = str(self.workspace.pk)
+        session.save()
+        self.assertEqual(guest.get("/api/session/").status_code, 200)
+        self.assertTrue(type(self.workspace).objects.filter(pk=self.workspace.pk).exists())
 
     def test_foreign_study_and_route_are_invisible(self):
         foreign = create_demo_workspace()

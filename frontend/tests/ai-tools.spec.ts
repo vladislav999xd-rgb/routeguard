@@ -14,6 +14,7 @@ test('authorized synthetic AI workflow uses explicit actions and reviewed drafts
     if (path === '/api/session/') data = { authenticated: true, user: {username:'demo',name:'Демонстратор'}, role:'admin', workspace:{id:'demo',kind:'demo',name:'Выставка',demo_date:'2026-12-04',expires_at:null} }
     else if (path === '/api/patients/1/') data = {id:1,code:'P001',full_name:'Тестовый Пациент',birth_date:'1990-01-01',current_route:route,routes:[route]}
     else if (path === '/api/routes/1/') data = route
+    else if (path === '/api/ai/route/1/deadlines/') data = {results:[]}
     else if (path === '/api/employees/' || path === '/api/route-plans/') data = []
     else if (path === '/api/ai/') data = {enabled:true,provider:'test',model:'test-only',budget:1000,used_tokens:0,reserved_tokens:0,services:[{id:1,name:'Повторный приём'}],connection:{configured:true},history:[]}
     else if (path === '/api/ai/patient/1/study/') data = {id:2,conclusion:source}
@@ -42,7 +43,7 @@ test('authorized synthetic AI workflow uses explicit actions and reviewed drafts
   await page.getByRole('button',{name:'Подтвердить сценарий звонка'}).click()
   await expect(page.getByText('Сценарий подтверждён сотрудником')).toBeVisible()
   await page.getByRole('button', {name:'Подготовить синтетическое заключение'}).click()
-  const analysis = page.locator('section.panel').filter({has:page.getByRole('heading',{name:'Разбор синтетического заключения'})}).first()
+  const analysis = page.getByTestId('ai-study-workflow')
   await analysis.getByRole('button',{name:'Извлечь назначения'}).click()
   await expect(analysis.getByRole('button',{name:'Создать проверенный черновик маршрута'})).toBeDisabled()
   await analysis.getByLabel('Я проверил назначения, цитаты, сроки и зависимости').check()

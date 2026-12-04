@@ -3,14 +3,16 @@ import json
 import uuid
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.test.utils import override_settings
-from core.ai_lab import scenarios, normalize_service, evaluate_script
+from core.ai_lab import scenarios, script_scenarios, normalize_service, evaluate_script
 from core.ai_services import authorize, generate
 from core.ai_extraction import SYSTEM_PROMPT
 from core.models import Workspace, Study, Service
+from core.exceptions import DomainError
 
 
 class Command(BaseCommand):
@@ -33,10 +35,8 @@ class Command(BaseCommand):
         workspace = Workspace.objects.get(pk=options["workspace"])
         user = get_user_model().objects.get(username=options["username"])
         authorize(workspace, user)
-        cases = [c for c in scenarios() if options["split"] == "all" or c["split"] == options["split"]]
-        if options["kind"] == "script":
-            cases = cases[:1]  # One identical diagnostic route context per model; quality fixtures evaluated separately.
-        ceiling = sum(len(c["source"].encode()) + len(SYSTEM_PROMPT.encode()) + 6000 + settings.AI_MAX_OUTPUT_TOKENS + settings.AI_ADDITIONAL_TOKEN_RESERVE for c in cases) * len(options["models"]) * (1 + settings.AI_RETRIES) * (2 if settings.AI_FALLBACK_ENABLED else 1)
+        cases = [c for c in (script_scenarios() if options["kind"] == "script" else scenarios()) if options["split"] == "all" or c["split"] == options["split"]]
+        ceiling = sum(len(json.dumps(c, ensure_ascii=False).encode()) + len(SYSTEM_PROMPT.encode()) + 6000 + settings.AI_MAX_OUTPUT_TOKENS + settings.AI_ADDITIONAL_TOKEN_RESERVE for c in cases) * len(options["models"]) * (1 + settings.AI_RETRIES) * (2 if settings.AI_FALLBACK_ENABLED else 1)
         self.stdout.write(json.dumps({"requests": len(cases) * len(options["models"]), "reserved_token_ceiling_estimate": ceiling,
             "max_estimated_cost": str(ceiling * max(float(settings.AI_INPUT_PRICE_PER_MILLION), float(settings.AI_OUTPUT_PRICE_PER_MILLION), float(settings.AI_ADDITIONAL_PRICE_PER_MILLION)) / 1000000),
             "prices_are_server_configured": True, "execute": options["execute"]}))
@@ -53,14 +53,24 @@ class Command(BaseCommand):
         for model in options["models"]:
             with override_settings(AI_MODEL=model, AI_EXTRACTION_MODEL=model, AI_SCRIPT_MODEL=model):
                 for case in cases:
-                    for name in case["services"].values():
-                        Service.objects.get_or_create(workspace=workspace, name=name)
-                    study, _ = Study.objects.get_or_create(workspace=workspace, uid=f"AI-LAB-{case['id']}-{patient.pk}", defaults={"patient": patient,
-                        "study_type": "Синтетический лабораторный пример", "study_date": date.fromisoformat(case["reference_date"]), "conclusion": case["source"]})
-                    obj = study if options["kind"] == "extraction" else workspace.routes.select_related("study", "workspace").first()
-                    row = generate(workspace, user, options["kind"], obj)
+                    if options["kind"] == "script":
+                        try:
+                            row = generate(workspace, user, "lab_script", SimpleNamespace(pk=case["id"]))
+                        except DomainError as error:
+                            records.append({"case_id": case["id"], "model": model, "status": "request_refused", "error_code": error.code})
+                            continue
+                    else:
+                        for name in case["services"].values():
+                            Service.objects.get_or_create(workspace=workspace, name=name)
+                        study, _ = Study.objects.get_or_create(workspace=workspace, uid=f"AI-LAB-{case['id']}-{patient.pk}", defaults={"patient": patient,
+                            "study_type": "Синтетический лабораторный пример", "study_date": date.fromisoformat(case["reference_date"]), "conclusion": case["source"]})
+                        try:
+                            row = generate(workspace, user, "extraction", study)
+                        except DomainError as error:
+                            records.append({"case_id": case["id"], "model": model, "status": "request_refused", "error_code": error.code})
+                            continue
                     predicted = row.result.get("assignments", [])
-                    expected = (case["expected"] or {}).get("assignments", [])
+                    expected = (case.get("expected") or {}).get("assignments", [])
                     gold = {normalize_service(i["title"]): i for i in expected}
                     actual = {normalize_service(i["title"]): i for i in predicted}
                     def edges(items):

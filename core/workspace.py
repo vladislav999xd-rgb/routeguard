@@ -41,8 +41,6 @@ def get_workspace(request, *, required=True):
         if workspace_id:
             workspace = Workspace.objects.filter(pk=workspace_id, kind=Workspace.Kind.DEMO).first()
             if workspace and workspace.expires_at and workspace.expires_at <= timezone.now():
-                delete_demo_workspace(workspace)
-                request.session.pop("routeguard_workspace_id", None)
                 workspace = None
     if required and workspace is None:
         raise DomainError("Сессия не найдена. Откройте деморежим или войдите.", code="workspace_required", status_code=401)

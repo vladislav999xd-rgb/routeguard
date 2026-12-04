@@ -34,7 +34,7 @@ export function ClinicalDeadlines({ generationId, onApproved }: {generationId:nu
 
 export function RouteClinicalDeadlines({routeId}:{routeId:number}) {
   const [rows,setRows] = useState<Deadline[]>([])
-  useEffect(()=>{void api<{results:Deadline[]}>(`/ai/route/${routeId}/deadlines/`).then(data=>setRows(data.results)).catch(()=>setRows([]))},[routeId])
+  useEffect(()=>{void api<{results:Deadline[]}>(`/ai/route/${routeId}/deadlines/`).then(data=>setRows(Array.isArray(data.results)?data.results:[])).catch(()=>setRows([]))},[routeId])
   if(!rows.length)return null
   return <section className="ai-action"><h3>Клинические основания сроков маршрута</h3>{rows.map(row=><DeadlineCard key={row.id} row={row} onChange={updated=>setRows(previous=>previous.map(p=>p.id===updated.id?updated:p))}/>)}</section>
 }
