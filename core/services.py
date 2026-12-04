@@ -398,6 +398,13 @@ def confirm_route(workspace, route_id, user):
     route = Route.objects.select_for_update().get(pk=route_id, workspace=workspace)
     if route.status != Route.Status.DRAFT:
         raise DomainError("Подтвердить можно только черновик.")
+    from .clinical_models import ClinicalDeadlineProposal
+    from .clinical_deadlines import approved_deadline_for_assignment
+    proposals = ClinicalDeadlineProposal.objects.filter(workspace=workspace, step__route=route).select_related("study", "step")
+    for proposal in proposals:
+        approved_date = approved_deadline_for_assignment(workspace, proposal.study, proposal.assignment)
+        if not approved_date or proposal.step.due_date.isoformat() != approved_date:
+            raise DomainError("Клинический срок больше не подтверждён. Требуется повторная проверка медицинским специалистом.")
     route.status = Route.Status.ACTIVE
     route.attention_reason = ""
     route.save(update_fields=["status", "attention_reason"])

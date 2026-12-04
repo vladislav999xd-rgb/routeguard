@@ -31,6 +31,16 @@ class BudgetAuditTests(TestCase):
         return SimpleNamespace(payload=payload if payload is not None else {"assignments": [], "clarifications": []}, model="mock",
             prompt_tokens=30, completion_tokens=20, additional_tokens=7, usage_details={"total_tokens":57}, attempts=1)
 
+    @override_settings(AI_FALLBACK_ENABLED=True, AI_FALLBACK_MODEL="mock")
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_same_model_fallback_keeps_uncertain_primary_reservation(self, transport):
+        transport.side_effect = [LLMError("connection_failed"), self.reply()]
+        row = generate(self.workspace, self.user, "extraction", self.study)
+        self.assertEqual(row.status, "validated")
+        self.assertEqual(row.reservation_status, "held")
+        self.assertGreater(AIBudget.objects.get(pk="project").reserved_tokens, 0)
+        self.assertEqual(AIBudget.objects.get(pk="project").used_tokens, 57)
+
     @override_settings(AI_DAILY_TOKEN_BUDGET=1)
     @patch("core.ai_services.LLMClient.generate_json")
     def test_daily_budget_blocks_before_transport(self, transport):

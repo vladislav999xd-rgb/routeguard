@@ -187,6 +187,7 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
             route=obj if kind == "script" else None, study=obj if kind in {"extraction", "clinical_context"} else None, reserved_tokens=reserve, model=model,
             source_hash=source_hash, prompt_version="v2")
     started = time.monotonic()
+    fallback_attempted = False
     try:
         client = LLMClient(config)
         try:
@@ -194,6 +195,7 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         except LLMError:
             if not config.fallback_enabled or not config.fallback_model:
                 raise
+            fallback_attempted = True
             result = client.generate_json(system, context, model=config.fallback_model, max_attempts=1)
         row.input_tokens, row.output_tokens = result.prompt_tokens, result.completion_tokens
         row.additional_tokens = getattr(result, "additional_tokens", 0)
@@ -225,7 +227,7 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         budget, daily_budget = _locked_budgets(timezone.localtime(row.created_at).date())
         # Failed calls may have been billed before transport failure: retain reservation.
         known_usage = row.input_tokens + row.output_tokens + row.additional_tokens
-        unambiguous = "result" in locals() and result.attempts == 1 and result.model == model
+        unambiguous = "result" in locals() and result.attempts == 1 and result.model == model and not fallback_attempted
         for counter in (budget, daily_budget):
             if unambiguous:
                 counter.reserved_tokens -= reserve

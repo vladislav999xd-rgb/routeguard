@@ -52,6 +52,21 @@ class ClinicalDeadlineTests(TestCase):
         a = {**self.assignment, "quote": "Контрольная консультация через 3 дня.", "due_date": "2026-02-03", "date_quote": "через 3 дня"}
         self.assertEqual(self.result(source=self.source + a["quote"], assignment=a)["earliest_date"], "2026-02-03")
 
+    def test_route_activation_rechecks_medical_approval(self):
+        from core.services import confirm_route
+        row = self.proposal()
+        route = row.study.routes.first()
+        route.status = "draft"
+        route.save(update_fields=["status"])
+        row.step = route.steps.first()
+        row.save(update_fields=["step"])
+        approve_deadline(self.workspace, self.user, row.pk, "2026-03-01")
+        MedicalReviewer.objects.filter(workspace=self.workspace, user=self.user).update(verified=False)
+        with self.assertRaises(DomainError):
+            confirm_route(self.workspace, route.pk, self.user)
+        route.refresh_from_db()
+        self.assertEqual(route.status, "draft")
+
     def test_verified_rule_preserves_month_range(self):
         r = self.result()
         self.assertEqual((r["earliest_date"], r["latest_date"]), ("2026-02-28", "2026-03-31"))
