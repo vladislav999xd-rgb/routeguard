@@ -278,9 +278,13 @@ def _finish_open_tasks(workspace: Workspace, route: Route, kind: str) -> int:
 
 def _ensure_previous_required_steps_complete(workspace: Workspace, step: RouteStep) -> None:
     """Keep booking and completion on the first unfinished required step."""
+    predecessors = RouteStep.objects.select_for_update().filter(workspace=workspace, route=step.route, required=True)
+    if step.predecessor_sequences is None:
+        predecessors = predecessors.filter(sequence__lt=step.sequence)
+    else:
+        predecessors = predecessors.filter(sequence__in=step.predecessor_sequences)
     incomplete_previous = list(
-        RouteStep.objects.select_for_update()
-        .filter(workspace=workspace, route=step.route, required=True, sequence__lt=step.sequence)
+        predecessors
         .exclude(status=RouteStep.Status.COMPLETED)
         .order_by("sequence")[:1]
     )

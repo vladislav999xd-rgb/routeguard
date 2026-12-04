@@ -46,9 +46,10 @@ PROHIBITED_FORMAT_MARKERS = ("http://", "https://", "<", ">")
 
 
 def build_provider_context(route: Route) -> dict[str, Any]:
+    safe_titles = {"Консультация по результатам", "Дополнительное исследование", "Повторный приём", "Контрольное исследование"}
     steps = tuple(
         ApprovedStepContext(
-            title=step.title,
+            title=step.title if step.title in safe_titles else "Подтверждённый организационный этап",
             status=step.status,
             due_date=step.due_date.isoformat(),
             confirmation_required=step.confirmation_required,
@@ -96,6 +97,14 @@ def validate_provider_draft(payload: Mapping[str, Any]) -> dict[str, Any]:
 def build_coordinator_assistant(route: Route, provider: CoordinatorScriptProvider | None = None) -> dict[str, Any]:
     fallback = build_call_assistant(route)
     fallback.update({"source": "template", "review_required": False})
+    if provider is None:
+        import hashlib
+        import json
+        from .models import AIGeneration
+        digest = hashlib.sha256(json.dumps(build_provider_context(route), ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        saved = AIGeneration.objects.filter(workspace=route.workspace, route=route, kind="script", status="validated").order_by("-id").first()
+        if saved and saved.result.get("context_hash") == digest:
+            return {**fallback, **saved.result}
     if provider is None or route.workspace.kind != Workspace.Kind.DEMO:
         return fallback
     try:

@@ -113,3 +113,24 @@ REST_FRAMEWORK = {
 }
 
 ROUTEGUARD_DEMO_TTL_HOURS = int(os.getenv("ROUTEGUARD_DEMO_TTL_HOURS", "168"))
+
+# External AI is an explicit, synthetic-only demonstrator capability.
+AI_ENABLED = os.getenv("AI_ENABLED", "0") == "1"
+AI_PROVIDER = os.getenv("AI_PROVIDER", "openai-compatible")
+AI_BASE_URL = os.getenv("AI_BASE_URL", "")
+AI_API_KEY = os.getenv("AI_API_KEY", "")
+AI_MODEL = os.getenv("AI_MODEL", "")
+AI_EXTRACTION_MODEL = os.getenv("AI_EXTRACTION_MODEL", AI_MODEL)
+AI_SCRIPT_MODEL = os.getenv("AI_SCRIPT_MODEL", AI_MODEL)
+AI_FALLBACK_MODEL = os.getenv("AI_FALLBACK_MODEL", "")
+AI_FALLBACK_ENABLED = os.getenv("AI_FALLBACK_ENABLED", "0") == "1"
+AI_TIMEOUT = float(os.getenv("AI_TIMEOUT", "15"))
+AI_RETRIES = int(os.getenv("AI_RETRIES", "0"))
+AI_MAX_INPUT_CHARS = int(os.getenv("AI_MAX_INPUT_CHARS", "12000"))
+AI_MAX_OUTPUT_TOKENS = int(os.getenv("AI_MAX_OUTPUT_TOKENS", "1500"))
+AI_ALLOW_LOCAL_HTTP = os.getenv("AI_ALLOW_LOCAL_HTTP", "0") == "1"
+AI_FOLDER_ID = os.getenv("AI_FOLDER_ID", "")
+AI_PROJECT_TOKEN_BUDGET = int(os.getenv("AI_PROJECT_TOKEN_BUDGET", "100000"))
+AI_WORKSPACE_REQUEST_LIMIT = int(os.getenv("AI_WORKSPACE_REQUEST_LIMIT", "50"))
+AI_USER_REQUEST_LIMIT = int(os.getenv("AI_USER_REQUEST_LIMIT", "20"))
+AI_TOKEN_PRICE_PER_MILLION = os.getenv("AI_TOKEN_PRICE_PER_MILLION", "0")

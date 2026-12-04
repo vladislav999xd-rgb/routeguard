@@ -1,8 +1,14 @@
 from django.urls import path
 
 from . import views
+from . import ai_views
 
 urlpatterns = [
+    path("ai/", ai_views.overview),
+    path("ai/patient/<int:patient_id>/study/", ai_views.synthetic_study),
+    path("ai/route/<int:route_id>/script/", ai_views.script),
+    path("ai/study/<int:study_id>/extract/", ai_views.extract),
+    path("ai/generations/<int:generation_id>/review/", ai_views.review_generation),
     path("session/", views.session_view),
     path("demo/open/", views.demo_open),
     path("demo/advance/", views.demo_advance),

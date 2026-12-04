@@ -165,6 +165,7 @@ class RouteStep(models.Model):
     workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="steps")
     route = models.ForeignKey(Route, on_delete=models.CASCADE, related_name="steps")
     sequence = models.PositiveSmallIntegerField()
+    predecessor_sequences = models.JSONField(null=True, blank=True)
     title = models.CharField(max_length=240)
     service = models.ForeignKey(Service, on_delete=models.PROTECT, related_name="steps")
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
@@ -309,3 +310,42 @@ class ActionKey(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["workspace", "action", "key"], name="uq_action_idempotency")]
+
+
+class AIBudget(models.Model):
+    """One server-wide reservation counter, locked before every external request."""
+    name = models.CharField(max_length=32, primary_key=True, default="project")
+    reserved_tokens = models.PositiveBigIntegerField(default=0)
+    used_tokens = models.PositiveBigIntegerField(default=0)
+
+
+class AIWorkspaceSettings(models.Model):
+    workspace = models.OneToOneField(Workspace, on_delete=models.CASCADE, related_name="ai_settings")
+    enabled = models.BooleanField(default=True)
+    script_model = models.CharField(max_length=160, blank=True)
+    extraction_model = models.CharField(max_length=160, blank=True)
+    request_limit = models.PositiveIntegerField(default=20)
+
+
+class AIGeneration(models.Model):
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="ai_generations")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    route = models.ForeignKey(Route, null=True, blank=True, on_delete=models.CASCADE)
+    study = models.ForeignKey(Study, null=True, blank=True, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=20)
+    fingerprint = models.CharField(max_length=64)
+    status = models.CharField(max_length=20, default="pending")
+    model = models.CharField(max_length=160, blank=True)
+    prompt_version = models.CharField(max_length=24, default="v1")
+    result = models.JSONField(default=dict)
+    input_tokens = models.PositiveIntegerField(default=0)
+    output_tokens = models.PositiveIntegerField(default=0)
+    reserved_tokens = models.PositiveIntegerField(default=0)
+    estimated_cost = models.DecimalField(max_digits=16, decimal_places=6, default=0)
+    duration_ms = models.PositiveIntegerField(default=0)
+    error_code = models.CharField(max_length=40, blank=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["workspace", "kind", "fingerprint"], name="uq_ai_generation_fingerprint")]
