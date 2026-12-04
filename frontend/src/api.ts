@@ -1,4 +1,4 @@
-export type Session = { authenticated: boolean; user: null | { username: string; name: string }; workspace: null | { id: string; name: string; kind: 'demo' | 'persistent'; demo_date: string; expires_at: string | null }; role: string | null }
+export type Session = { authenticated: boolean; user: null | { username: string; name: string }; workspace: null | { id: string; name: string; kind: 'demo' | 'persistent'; demo_date: string; expires_at: string | null }; role: string | null; capabilities?: {medical_review:boolean;knowledge:boolean} }
 
 function csrf(): string {
   return document.cookie.split('; ').find((item) => item.startsWith('csrftoken='))?.split('=')[1] ?? ''

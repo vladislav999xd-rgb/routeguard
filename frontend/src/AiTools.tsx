@@ -19,13 +19,16 @@ export function AiStudyWorkflow({ patientId }: { patientId: number }) {
   const [study, setStudy] = useState<{ id: number; conclusion: string } | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [catalog, setCatalog] = useState<Array<{id:string;title:string;source:string}>>([])
+  const [caseId, setCaseId] = useState('with_dates')
+  useEffect(()=>{void api<{results:Array<{id:string;title:string;source:string}>}>('/ai/catalog/').then(data=>setCatalog(data.results ?? [])).catch(reason=>setError((reason as Error).message))},[])
   const create = async () => {
     setBusy(true); setError('')
-    try { setStudy(await post(`/ai/patient/${patientId}/study/`)) }
+    try { setStudy(await post(`/ai/patient/${patientId}/study/`,{case_id:caseId})) }
     catch (reason) { setError((reason as Error).message) }
     finally { setBusy(false) }
   }
-  return <section className="panel" data-testid="ai-study-workflow"><h2>Маршрут из синтетического заключения</h2><p className="muted">Подготовьте демонстрационное заключение, извлеките назначения и проверьте цитаты. Подтверждение создаёт черновик маршрута.</p>{!study && <button className="button secondary" disabled={busy} onClick={create}>{busy ? 'Подготовка…' : 'Подготовить синтетическое заключение'}</button>}{error && <p className="form-message error" role="alert">{error}</p>}{study && <AiExtractionAction studyId={study.id} source={study.conclusion} allowReview />}</section>
+  return <section className="panel" data-testid="ai-study-workflow"><h2>Маршрут из синтетического заключения</h2><p className="muted">Выберите неизменяемый учебный пример. Это синтетические данные, а не медицинский документ. Подтверждение создаёт черновик маршрута.</p><label>Учебное заключение<select value={caseId} disabled={busy} onChange={event=>{setCaseId(event.target.value);setStudy(null)}}>{catalog.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}</select></label>{!study && <><details><summary>Посмотреть выбранный пример</summary><p>{catalog.find(item=>item.id===caseId)?.source ?? 'Загрузка каталога…'}</p></details><button className="button secondary" disabled={busy || !catalog.some(item=>item.id===caseId)} onClick={create}>{busy ? 'Подготовка…' : 'Подготовить синтетическое заключение'}</button></>}{error && <p className="form-message error" role="alert">{error}</p>}{study && <AiExtractionAction key={study.id} studyId={study.id} source={study.conclusion} allowReview />}</section>
 }
 export function AiExtractionAction({ studyId, source, allowReview = false }: { studyId: number; source: string; allowReview?: boolean }) {
   const [generation, setGeneration] = useState<Generation | null>(null)

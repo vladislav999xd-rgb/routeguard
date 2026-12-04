@@ -15,9 +15,10 @@ test('authorized synthetic AI workflow uses explicit actions and reviewed drafts
     else if (path === '/api/patients/1/') data = {id:1,code:'P001',full_name:'Тестовый Пациент',birth_date:'1990-01-01',current_route:route,routes:[route]}
     else if (path === '/api/routes/1/') data = route
     else if (path === '/api/ai/route/1/deadlines/') data = {results:[]}
+    else if (path === '/api/ai/catalog/') data = {results:[{id:'with_dates',title:'Диагноз и назначения со сроками',source},{id:'without_dates',title:'Назначение без срока',source:'Повторный приём.'}]}
     else if (path === '/api/employees/' || path === '/api/route-plans/') data = []
     else if (path === '/api/ai/') data = {enabled:true,provider:'test',model:'test-only',budget:1000,used_tokens:0,reserved_tokens:0,services:[{id:1,name:'Повторный приём'}],connection:{configured:true},history:[]}
-    else if (path === '/api/ai/patient/1/study/') data = {id:2,conclusion:source}
+    else if (path === '/api/ai/patient/1/study/') { expect(request.request().postDataJSON().case_id).toBe('with_dates'); data = {id:2,conclusion:source} }
     else if (path === '/api/ai/study/2/extract/') data = {id:10,status:'validated',result:{assignments:[assignment],clarifications:[]}}
     else if (path === '/api/ai/generations/10/review/') { expect(request.request().postDataJSON().confirmed).toBe(true); data = {route_id:2,status:'draft'} }
     else if (path === '/api/ai/route/1/script/') data = {id:11,status:'validated',result:{...assistant,source:'provider_draft',opening:'Здравствуйте. Это проверяемый черновик.'}}

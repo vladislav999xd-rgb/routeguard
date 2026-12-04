@@ -57,6 +57,7 @@ import {
 import { api, formatDate, post, Session } from './api'
 import LandingExperience from './landing/LandingExperience'
 import { AiExtractionAction, AiScriptAction, AiSettings, AiStudyWorkflow, canUseAi } from './AiTools'
+import { ClinicalKnowledge } from './ClinicalKnowledge'
 
 const AnalyticsPage = lazy(() => import('./AnalyticsPage'))
 
@@ -782,7 +783,7 @@ function LoginForm({ onSuccess }: { onSuccess?: () => void }) {
 function SettingsPage() {
   const { session, refresh } = useSession()
   const [notice, setNotice] = useState('')
-  const aiPanel = canUseAi(session) ? <AiSettings /> : null
+  const aiPanel = <>{canUseAi(session) && <AiSettings />}{(session?.capabilities?.knowledge || canUseAi(session)) && <ClinicalKnowledge />}</>
   const perform = async (fn: () => Promise<unknown>, text: string) => {
     try { await fn(); await refresh(); setNotice(text) } catch (reason) { setNotice((reason as Error).message) }
   }
