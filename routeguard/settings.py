@@ -57,7 +57,8 @@ WSGI_APPLICATION = "routeguard.wsgi.application"
 def database_config() -> dict:
     value = os.getenv("DATABASE_URL", "")
     if not value:
-        return {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "storage" / "routeguard-v2.sqlite3"}
+        sqlite_path = os.getenv("ROUTEGUARD_SQLITE_PATH")
+        return {"ENGINE": "django.db.backends.sqlite3", "NAME": Path(sqlite_path) if sqlite_path else BASE_DIR / "storage" / "routeguard-v2.sqlite3"}
     parsed = urlparse(value)
     if parsed.scheme not in {"postgres", "postgresql"}:
         raise RuntimeError("DATABASE_URL must use PostgreSQL")
