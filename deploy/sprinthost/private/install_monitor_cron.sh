@@ -8,7 +8,19 @@ script="$domain/routeguard_releases/staged/$hash/private/monitor_routes.sh"
 marker='# medmarshrut-monitor-routes'
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
-crontab -l 2>/dev/null | sed '/# medmarshrut-monitor-routes/d' > "$tmp" || true
+umask 077
+mkdir -p "$domain/routeguard_private"
+old="$domain/routeguard_private/crontab-before-monitor-$(date -u +%Y%m%dT%H%M%SZ).txt"
+crontab -l > "$old" 2>/dev/null || : > "$old"
+legacy='30 * * * * * * * * * cd ~/domains/irbitdp.ru && php artisan schedule:run >> /dev/null 2>&1'
+while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == *"$marker"* ]] && continue
+    if [[ "$line" == "$legacy" && ! -f "$domain/artisan" ]]; then
+        printf '# inactive legacy entry (invalid syntax; artisan absent): %s\n' "$line" >> "$tmp"
+    else
+        printf '%s\n' "$line" >> "$tmp"
+    fi
+done < "$old"
 printf '*/10 * * * * /bin/bash %s %s\n' "$script" "$marker" >> "$tmp"
 crontab "$tmp"
-echo 'Route monitor cron installed; existing entries preserved.'
+echo "Route monitor cron installed; previous crontab backed up privately: $old"
