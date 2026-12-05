@@ -1,0 +1,47 @@
+{
+  "document": {
+    "identifier": "62",
+    "version": "3",
+    "title": "Артериальная гипертензия у взрослых",
+    "approval_year": 2024,
+    "current": false,
+    "icd_codes": [
+      "I10",
+      "I11",
+      "I12",
+      "I13",
+      "I15",
+      "I95.2"
+    ],
+    "age_category": "взрослый",
+    "source_url": "https://cr.minzdrav.gov.ru/view-cr/62_3",
+    "section": "5. Профилактика и диспансерное наблюдение; стр. 101 (выдержка)",
+    "source_text": "Визиты проводятся с интервалом в 3–4 недели до достижения целевого уровня АД (при отсутствии других причин более частых визитов)."
+  },
+  "rules": [
+    {
+      "identifier": "62_3-draft-01",
+      "assignment_kind": "follow_up",
+      "service_name": "Повторный приём",
+      "diagnosis_codes": [
+        "I10"
+      ],
+      "conditions": {
+        "condition:agt": "АГТ назначена",
+        "condition:bp_target": "целевое АД не достигнуто",
+        "condition:earlier_visit": "других причин более частых визитов нет"
+      },
+      "required_information": [
+        "condition:agt",
+        "condition:bp_target",
+        "condition:earlier_visit"
+      ],
+      "exclusions": {},
+      "reference_event": "event:previous_visit",
+      "minimum_interval": 3,
+      "maximum_interval": 4,
+      "unit": "weeks",
+      "evidence_quote": "Визиты проводятся с интервалом в 3–4 недели до достижения целевого уровня АД (при отсутствии других причин более частых визитов)."
+    }
+  ]
+}

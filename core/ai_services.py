@@ -116,7 +116,8 @@ def create_synthetic_study(workspace, patient_id, case_id=None):
     patient = Patient.objects.select_for_update().filter(pk=patient_id, workspace=workspace).first()
     if patient is None:
         raise DomainError("Пациент не найден.", status_code=404)
-    for name in ("Консультация по результатам", "Контрольное исследование", "Повторный приём"):
+    for name in ("Консультация по результатам", "Контрольное исследование", "Повторный приём",
+                 "Исследование уровня тиреотропного гормона (ТТГ) в крови"):
         Service.objects.get_or_create(workspace=workspace, name=name)
     from .synthetic_conclusions import catalog_case
     case = catalog_case(case_id) if case_id is not None else None

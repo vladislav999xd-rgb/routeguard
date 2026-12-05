@@ -1,0 +1,50 @@
+{
+  "document": {
+    "identifier": "531",
+    "version": "4",
+    "title": "Гипотиреоз",
+    "approval_year": 2024,
+    "current": false,
+    "icd_codes": [
+      "E03.1",
+      "E03.2",
+      "E03.3",
+      "E03.4",
+      "E03.5",
+      "E03.8",
+      "E03.9",
+      "E89.0",
+      "E06.3"
+    ],
+    "age_category": "взрослый",
+    "source_url": "https://cr.minzdrav.gov.ru/view-cr/531_4",
+    "section": "3.1.1 Заместительная терапия первичного гипотиреоза у взрослых; рекомендация 10; стр. 12 (выдержка)",
+    "source_text": "После изменения дозы левотироксина натрия** рекомендуется контроль уровня ТТГ (исследование уровня тиреотропного гормона (ТТГ) в крови) через 6-8 недель"
+  },
+  "rules": [
+    {
+      "identifier": "531_4-draft-01",
+      "assignment_kind": "laboratory",
+      "service_name": "Исследование уровня тиреотропного гормона (ТТГ) в крови",
+      "diagnosis_codes": [
+        "E03.9"
+      ],
+      "conditions": {
+        "condition:hypothyroidism_type": "первичный гипотиреоз",
+        "condition:pregnancy_context": "вне беременности",
+        "condition:therapy_change": "доза левотироксина изменена"
+      },
+      "required_information": [
+        "condition:hypothyroidism_type",
+        "condition:pregnancy_context",
+        "condition:therapy_change"
+      ],
+      "exclusions": {},
+      "reference_event": "event:levothyroxine_dose_change",
+      "minimum_interval": 6,
+      "maximum_interval": 8,
+      "unit": "weeks",
+      "evidence_quote": "После изменения дозы левотироксина натрия** рекомендуется контроль уровня ТТГ (исследование уровня тиреотропного гормона (ТТГ) в крови) через 6-8 недель"
+    }
+  ]
+}

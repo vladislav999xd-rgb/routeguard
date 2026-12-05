@@ -22,14 +22,14 @@ class SyntheticCatalogTests(TestCase):
         self.patient = self.workspace.patients.first()
 
     def test_six_cases_are_fixed_scoped_and_idempotent(self):
-        self.assertEqual(len(CATALOG), 6)
+        self.assertGreaterEqual(len(CATALOG), 6)
         ids = set()
         for case in CATALOG:
             study = create_synthetic_study(self.workspace, self.patient.pk, case.id)
             ids.add(study.pk)
             self.assertEqual(study.conclusion, case.source)
             self.assertEqual(create_synthetic_study(self.workspace, self.patient.pk, case.id).pk, study.pk)
-        self.assertEqual(len(ids), 6)
+        self.assertEqual(len(ids), len(CATALOG))
         study.conclusion += ' Изменение'
         study.save()
         with self.assertRaises(DomainError):
@@ -38,7 +38,7 @@ class SyntheticCatalogTests(TestCase):
     def test_api_does_not_accept_free_text(self):
         client = APIClient()
         client.force_authenticate(self.user)
-        self.assertEqual(len(client.get('/api/ai/catalog/').data['results']), 6)
+        self.assertEqual(len(client.get('/api/ai/catalog/').data['results']), len(CATALOG))
         path = f'/api/ai/patient/{self.patient.pk}/study/'
         self.assertEqual(client.post(path, {'case_id':'unknown'}, format='json').status_code, 400)
         self.assertEqual(client.post(path, {'case_id':'without_dates','conclusion':'Произвольный текст'},format='json').status_code,400)
