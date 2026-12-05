@@ -336,6 +336,7 @@ class AIGeneration(models.Model):
     fingerprint = models.CharField(max_length=64)
     status = models.CharField(max_length=20, default="pending")
     model = models.CharField(max_length=160, blank=True)
+    returned_model = models.CharField(max_length=160, blank=True)
     prompt_version = models.CharField(max_length=24, default="v1")
     result = models.JSONField(default=dict)
     input_tokens = models.PositiveIntegerField(default=0)

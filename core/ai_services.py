@@ -105,7 +105,7 @@ def clinical_routing_clearance(workspace, study, assignment):
     if re.search(r"\b(?:экстренн\w*|неотложн\w*)\b", remaining):
         return False
     generation = AIGeneration.objects.filter(workspace=workspace, study=study, kind="clinical_context",
-        status="validated", source_hash=source_hash).order_by("-id").first()
+        status="validated", source_hash=source_hash).exclude(prompt_version="v2-lab-alias").order_by("-id").first()
     if generation:
         return validate_context(generation.result, study.conclusion).get("emergency") is False
     # A separately approved proposal also contains a medically reviewed, sourced
@@ -165,13 +165,21 @@ def create_synthetic_study(workspace, patient_id, case_id=None):
     return study
 
 
-def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", expenses_approved=False):
+def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", expenses_approved=False,
+             laboratory=False):
     authorize(workspace, user)
     control = AIWorkspaceSettings.objects.filter(workspace=workspace).first()
     if control and not control.enabled:
         raise DomainError("ИИ выключен администратором демонстрации.", code="ai_disabled")
     if kind not in {"script", "extraction", "clinical_context", "probe", "lab_script"}:
         raise DomainError("Неизвестный тип запроса.")
+    if laboratory:
+        if (settings.AI_PROVIDER != "cloudru" or not settings.AI_CLOUDRU_EXPERIMENTAL_ALIAS_ENABLED
+                or settings.AI_RETRIES != 0 or settings.AI_FALLBACK_ENABLED):
+            raise DomainError("Экспериментальный режим Cloud.ru выключен.", code="experimental_mode_disabled")
+        if kind != "lab_script" and (kind not in {"extraction", "clinical_context"}
+                or not getattr(obj, "uid", "").startswith("AI-LAB-")):
+            raise DomainError("Эксперимент разрешён только для синтетической лаборатории.", status_code=403)
     if kind not in {"probe", "lab_script"}:
         source = obj.study if kind == "script" else obj
         if obj.workspace_id != workspace.pk or source.workspace_id != workspace.pk:
@@ -221,7 +229,8 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
     source_hash = hashlib.sha256(raw.encode()).hexdigest()
     if kind == "clinical_context":
         source_hash = hashlib.sha256(obj.conclusion.encode()).hexdigest()
-    base_fingerprint = hashlib.sha256((str(obj.pk if obj else "probe") + kind + raw + model + "v2").encode()).hexdigest()
+    prompt_version = "v2-lab-alias" if laboratory else "v2"
+    base_fingerprint = hashlib.sha256((str(obj.pk if obj else "probe") + kind + raw + model + prompt_version).encode()).hexdigest()
     if retry:
         if not isinstance(request_key, str) or not 8 <= len(request_key) <= 100:
             raise DomainError("Для повторного запроса требуется новый ключ действия.")
@@ -261,13 +270,14 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
             counter.save()
         row = AIGeneration.objects.create(workspace=workspace, user=user, kind=kind, fingerprint=fingerprint,
             route=obj if kind == "script" else None, study=obj if kind in {"extraction", "clinical_context"} else None, reserved_tokens=reserve, model=model,
-            source_hash=source_hash, prompt_version="v2")
+            source_hash=source_hash, prompt_version=prompt_version)
     started = time.monotonic()
     fallback_attempted = False
     try:
         client = LLMClient(config)
         try:
-            result = client.generate_json(system, context, model=model, max_attempts=1 + config.retries)
+            result = client.generate_json(system, context, model=model, max_attempts=1 + config.retries,
+                allow_experimental_alias=laboratory)
         except LLMError:
             if not config.fallback_enabled or not config.fallback_model:
                 raise
@@ -279,6 +289,8 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         if getattr(result, "diagnostic", None):
             row.usage_details = {**row.usage_details, "provider_diagnostic": result.diagnostic}
         row.model = result.model
+        row.returned_model = (getattr(result, "returned_model", "") or
+            (result.diagnostic.get("returned_model") or "" if getattr(result, "diagnostic", None) else ""))
         if kind == "probe":
             if result.payload != {"status": "ok"}:
                 raise LLMError("invalid_diagnostic_reply")
@@ -299,6 +311,7 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         row.status, row.error_code = "rejected", error.code
         if error.diagnostic:
             row.usage_details = {"provider_diagnostic": error.diagnostic}
+            row.returned_model = error.diagnostic.get("returned_model") or ""
         if kind == "script":
             row.result = {**build_call_assistant(obj), "source": "template", "review_required": False}
     except Exception:
@@ -311,7 +324,8 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         budget, daily_budget = _locked_budgets(timezone.localtime(row.created_at).date())
         # Failed calls may have been billed before transport failure: retain reservation.
         known_usage = row.input_tokens + row.output_tokens + row.additional_tokens
-        unambiguous = "result" in locals() and result.attempts == 1 and result.model == model and not fallback_attempted
+        unambiguous = ("result" in locals() and result.attempts == 1 and result.model == model
+            and getattr(result, "returned_model", "") in {"", model} and not fallback_attempted)
         for counter in (budget, daily_budget):
             if unambiguous:
                 counter.reserved_tokens -= reserve
@@ -332,6 +346,8 @@ def review(workspace, user, generation_id, assignments):
         return row.route
     if row.status != "validated":
         raise DomainError("Отклонённый ответ нельзя подтвердить.")
+    if row.prompt_version == "v2-lab-alias":
+        raise DomainError("Экспериментальный ответ доступен только в лаборатории.", status_code=403)
     if row.study is None or row.study.workspace_id != workspace.pk:
         raise DomainError("Источник заключения недоступен.", status_code=404)
     synthetic_source(row.study)

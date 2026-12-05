@@ -5,7 +5,7 @@ from urllib.error import HTTPError, URLError
 
 from django.test import SimpleTestCase, override_settings
 
-from core.llm_client import CLOUDRU_BASE_URL, CLOUDRU_MODEL, LLMClient, LLMConfig, LLMError
+from core.llm_client import CLOUDRU_BASE_URL, CLOUDRU_MODEL, CLOUDRU_OBSERVED_MODEL, LLMClient, LLMConfig, LLMError
 
 
 class LLMClientTests(SimpleTestCase):
@@ -172,6 +172,36 @@ class LLMClientTests(SimpleTestCase):
         self.assertIsNone(caught.exception.diagnostic["returned_model"])
         self.assertIsNone(caught.exception.diagnostic["request_id"])
         self.assertNotIn("synthetic-test-key", json.dumps(caught.exception.diagnostic))
+
+    @patch("core.llm_client.build_opener")
+    def test_observed_alias_requires_both_experimental_switches(self, opener):
+        opener.return_value.open.return_value = self.response(model=CLOUDRU_OBSERVED_MODEL)
+        config = self.cloudru_config(experimental_alias_enabled=True)
+        with self.assertRaisesRegex(LLMError, "^unexpected_model$"):
+            LLMClient(config).complete_json("JSON", {})
+        opener.return_value.open.return_value = self.response(model=CLOUDRU_OBSERVED_MODEL)
+        result = LLMClient(config).generate_json("JSON", {}, allow_experimental_alias=True)
+        self.assertEqual(result.model, CLOUDRU_MODEL)
+        self.assertEqual(result.returned_model, CLOUDRU_OBSERVED_MODEL)
+        self.assertEqual(result.diagnostic["returned_model"], CLOUDRU_OBSERVED_MODEL)
+        self.assertEqual(opener.return_value.open.call_count, 2)
+
+    @patch("core.llm_client.build_opener")
+    def test_experimental_alias_rejects_all_other_model_ids(self, opener):
+        opener.return_value.open.return_value = self.response(model="GigaChat-4-708B-A41B:other")
+        with self.assertRaisesRegex(LLMError, "^unexpected_model$"):
+            LLMClient(self.cloudru_config(experimental_alias_enabled=True)).generate_json(
+                "JSON", {}, allow_experimental_alias=True)
+
+    @patch("core.llm_client.build_opener")
+    def test_experimental_call_refused_without_server_switch(self, opener):
+        with self.assertRaisesRegex(LLMError, "^experimental_mode_disabled$"):
+            LLMClient(self.cloudru_config()).generate_json("JSON", {}, allow_experimental_alias=True)
+        opener.assert_not_called()
+
+    def test_experimental_mode_forbids_retries(self):
+        with self.assertRaisesRegex(LLMError, "^invalid_configuration$"):
+            self.cloudru_config(experimental_alias_enabled=True, retries=1).validate()
 
     @patch("core.llm_client.build_opener")
     def test_cloudru_rejects_missing_usage_or_non_json_content(self, opener):

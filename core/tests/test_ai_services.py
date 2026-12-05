@@ -11,6 +11,7 @@ from core.ai_services import authorize, create_synthetic_study, generate, review
 from core.demo import create_qa_demo_workspace
 from core.exceptions import DomainError
 from core.llm_client import LLMError
+from core.llm_client import CLOUDRU_MODEL, CLOUDRU_OBSERVED_MODEL
 from core.models import AIBudget, AIGeneration, Membership, Route, Service, Workspace
 
 
@@ -99,7 +100,48 @@ class AIServicesTests(TestCase):
         self.assertEqual(row.reservation_status, "held")
         self.assertGreater(AIBudget.objects.get(pk="project").reserved_tokens, 0)
         provider.assert_called_once()
-        self.assertEqual(provider.call_count, 1)
+
+    @override_settings(AI_PROVIDER="cloudru", AI_MODEL=CLOUDRU_MODEL, AI_SCRIPT_MODEL=CLOUDRU_MODEL,
+                       AI_CLOUDRU_EXPERIMENTAL_ALIAS_ENABLED=True, AI_RETRIES=0, AI_FALLBACK_ENABLED=False)
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_closed_lab_records_both_models_and_holds_unverified_alias_reserve(self, provider):
+        from core.ai_lab import script_scenarios
+        from types import SimpleNamespace
+        case = script_scenarios()[0]
+        provider.return_value = SimpleNamespace(payload={"scenario":"Связь", "goal":"Помочь с записью",
+            "opening":"Здравствуйте.", "questions":["Удобно говорить?"], "offer":"Поможем выбрать время.",
+            "closing":"Спасибо."}, prompt_tokens=30, completion_tokens=20, additional_tokens=0,
+            usage_details={"total_tokens":50}, model=CLOUDRU_MODEL, returned_model=CLOUDRU_OBSERVED_MODEL,
+            diagnostic={"requested_model":CLOUDRU_MODEL,"returned_model":CLOUDRU_OBSERVED_MODEL}, attempts=1)
+        row = generate(self.workspace, self.user, "lab_script", SimpleNamespace(pk=case["id"]), laboratory=True)
+        self.assertEqual(row.status, "validated")
+        self.assertEqual((row.model, row.returned_model), (CLOUDRU_MODEL, CLOUDRU_OBSERVED_MODEL))
+        self.assertEqual(row.reservation_status, "held")
+        self.assertEqual(provider.call_args.kwargs["allow_experimental_alias"], True)
+        self.assertGreater(AIBudget.objects.get(pk="project").reserved_tokens, 0)
+        from core.ai_views import generation_payload
+        payload = generation_payload(row)
+        self.assertEqual(payload["model"], CLOUDRU_MODEL)
+        self.assertEqual(payload["returned_model"], CLOUDRU_OBSERVED_MODEL)
+        self.assertIn("не подтверждено провайдером", payload["model_identity_warning"])
+
+    @override_settings(AI_PROVIDER="cloudru", AI_MODEL=CLOUDRU_MODEL,
+                       AI_CLOUDRU_EXPERIMENTAL_ALIAS_ENABLED=True, AI_RETRIES=0, AI_FALLBACK_ENABLED=False)
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_experimental_alias_cannot_be_requested_for_normal_probe(self, provider):
+        with self.assertRaises(DomainError):
+            generate(self.workspace, self.user, "probe", expenses_approved=True,
+                     request_key="synthetic-test-key", laboratory=True)
+        provider.assert_not_called()
+
+    def test_experimental_extraction_cannot_be_confirmed_as_route(self):
+        study = self.study()
+        row = AIGeneration.objects.create(workspace=self.workspace, user=self.user, kind="extraction",
+            study=study, fingerprint="lab-only-test", status="validated", prompt_version="v2-lab-alias",
+            model=CLOUDRU_MODEL, returned_model=CLOUDRU_OBSERVED_MODEL)
+        with self.assertRaisesRegex(DomainError, "только в лаборатории"):
+            review(self.workspace, self.user, row.pk, [])
+        self.assertFalse(Route.objects.filter(study=study).exists())
 
     @patch("core.ai_services.LLMClient.generate_json")
     def test_pending_generation_prevents_reentrant_request(self, provider):

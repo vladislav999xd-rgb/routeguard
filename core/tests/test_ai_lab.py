@@ -8,7 +8,7 @@ from core.models import Membership, AIBudget
 from core.ai_services import generate
 from types import SimpleNamespace
 from unittest.mock import patch
-from django.core.management import call_command
+from django.core.management import call_command, CommandError
 from io import StringIO
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -83,6 +83,19 @@ class LabTests(SimpleTestCase):
 
 
 class ScriptExperimentTests(TestCase):
+    @override_settings(AI_PROVIDER="cloudru", AI_MODEL="GigaChat/GigaChat-4-708B-A41",
+        AI_CLOUDRU_EXPERIMENTAL_ALIAS_ENABLED=False, AI_ENABLED=False)
+    @patch("core.management.commands.compare_ai_models.generate")
+    def test_experimental_cli_requires_server_switch_before_execution(self, transport):
+        workspace = create_demo_workspace()
+        user = get_user_model().objects.create_user("lab-preflight", is_staff=True)
+        Membership.objects.create(workspace=workspace, user=user, role="admin")
+        with self.assertRaisesRegex(CommandError, "server opt-in"):
+            call_command("compare_ai_models", workspace=str(workspace.pk), username=user.username,
+                models=["GigaChat/GigaChat-4-708B-A41"], allow_unverified_model_alias=True,
+                stdout=StringIO())
+        transport.assert_not_called()
+
     @override_settings(AI_ENABLED=True, AI_MODEL="mock", AI_PROJECT_TOKEN_BUDGET=100000000,
         AI_DAILY_TOKEN_BUDGET=100000000)
     @patch("core.management.commands.compare_ai_models.generate")

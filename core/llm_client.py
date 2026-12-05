@@ -20,6 +20,7 @@ from django.conf import settings
 
 CLOUDRU_BASE_URL = "https://foundation-models.api.cloud.ru/v1"
 CLOUDRU_MODEL = "GigaChat/GigaChat-4-708B-A41"
+CLOUDRU_OBSERVED_MODEL = "GigaChat-4-708B-A41B:4.0.17.11"
 
 
 class LLMError(Exception):
@@ -80,6 +81,7 @@ class LLMConfig:
     model: str = ""
     fallback_model: str = ""
     fallback_enabled: bool = False
+    experimental_alias_enabled: bool = False
     timeout: float = 15
     retries: int = 0
     max_input_chars: int = 12000
@@ -99,6 +101,7 @@ class LLMConfig:
                 model=str(_setting("AI_MODEL")),
                 fallback_model=str(_setting("AI_FALLBACK_MODEL")),
                 fallback_enabled=_boolean(_setting("AI_FALLBACK_ENABLED", False)),
+                experimental_alias_enabled=_boolean(_setting("AI_CLOUDRU_EXPERIMENTAL_ALIAS_ENABLED", False)),
                 timeout=max(1, min(60, float(_setting("AI_TIMEOUT", 15)))),
                 retries=max(0, min(2, int(_setting("AI_RETRIES", 0)))),
                 max_input_chars=max(100, min(50000, int(_setting("AI_MAX_INPUT_CHARS", 12000)))),
@@ -129,6 +132,8 @@ class LLMConfig:
         if self.provider == "cloudru" and (self.base_url.rstrip("/") != CLOUDRU_BASE_URL
                 or self.model != CLOUDRU_MODEL or self.fallback_enabled or self.fallback_model or self.folder_id):
             raise LLMError("invalid_configuration")
+        if self.experimental_alias_enabled and (self.provider != "cloudru" or self.retries != 0):
+            raise LLMError("invalid_configuration")
 
 
 @dataclass(frozen=True)
@@ -142,6 +147,7 @@ class LLMResult:
     additional_tokens: int = 0
     usage_details: dict[str, Any] = field(default_factory=dict)
     diagnostic: dict[str, Any] = field(default_factory=dict)
+    returned_model: str = ""
 
     @property
     def input_tokens(self) -> int:
@@ -180,7 +186,7 @@ class LLMClient:
         return {"configured": True, "status": "ready_unverified", "network_checked": False}
 
     def generate_json(self, system: str, context: Mapping[str, Any], *, model: str | None = None,
-                      max_attempts: int = 1) -> LLMResult:
+                      max_attempts: int = 1, allow_experimental_alias: bool = False) -> LLMResult:
         """max_attempts must be covered by caller's token reservation.
 
         Default is one attempt: ambiguous failures may have consumed tokens. This
@@ -188,6 +194,8 @@ class LLMClient:
         """
         cfg = self.config
         cfg.validate()
+        if allow_experimental_alias and not (cfg.provider == "cloudru" and cfg.experimental_alias_enabled):
+            raise LLMError("experimental_mode_disabled")
         selected_model = model or cfg.model
         if selected_model not in {cfg.model, cfg.fallback_model if cfg.fallback_enabled else cfg.model}:
             raise LLMError("model_not_allowed")
@@ -245,7 +253,9 @@ class LLMClient:
                     status=http_status, finish_reason=finish_reason, usage=data.get("usage"),
                     request_id=data.get("id"), duration_ms=int((time.monotonic() - started) * 1000),
                     json_valid=json_valid, api_key=cfg.api_key)
-                if cfg.provider == "cloudru" and data.get("model") != selected_model:
+                alias_accepted = (allow_experimental_alias and cfg.experimental_alias_enabled
+                    and selected_model == CLOUDRU_MODEL and data.get("model") == CLOUDRU_OBSERVED_MODEL)
+                if cfg.provider == "cloudru" and data.get("model") != selected_model and not alias_accepted:
                     raise LLMError("unexpected_model", diagnostic)
                 if finish_reason not in {None, "stop"}:
                     raise LLMError("incomplete_response", diagnostic)
@@ -271,7 +281,8 @@ class LLMClient:
                     details[key] = {k: v for k, v in values.items() if isinstance(k, str) and type(v) is int and v >= 0}
                 return LLMResult(payload, selected_model, prompt, completion,
                                  int((time.monotonic() - started) * 1000), attempt,
-                                 max(extra, total - prompt - completion), details, diagnostic)
+                                 max(extra, total - prompt - completion), details, diagnostic,
+                                 returned_model=_safe_id(data.get("model"), cfg.api_key) or "")
             except HTTPError as error:
                 code = ("authentication_failed" if error.code in {401, 403} else
                         "payment_required" if error.code == 402 else
