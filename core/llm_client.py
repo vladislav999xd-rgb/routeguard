@@ -79,9 +79,9 @@ class LLMConfig:
     base_url: str = ""
     api_key: str = field(default="", repr=False)
     model: str = ""
+    allowed_models: tuple[str, ...] = ()
     fallback_model: str = ""
     fallback_enabled: bool = False
-    experimental_alias_enabled: bool = False
     timeout: float = 15
     retries: int = 0
     max_input_chars: int = 12000
@@ -99,9 +99,11 @@ class LLMConfig:
                 base_url=str(_setting("AI_BASE_URL")),
                 api_key=str(_setting("AI_API_KEY")),
                 model=str(_setting("AI_MODEL")),
+                allowed_models=tuple(dict.fromkeys([
+                    str(_setting("AI_MODEL")), *(_setting("AI_ALLOWED_MODELS", ()) or ())
+                ])),
                 fallback_model=str(_setting("AI_FALLBACK_MODEL")),
                 fallback_enabled=_boolean(_setting("AI_FALLBACK_ENABLED", False)),
-                experimental_alias_enabled=_boolean(_setting("AI_CLOUDRU_EXPERIMENTAL_ALIAS_ENABLED", False)),
                 timeout=max(1, min(60, float(_setting("AI_TIMEOUT", 15)))),
                 retries=max(0, min(2, int(_setting("AI_RETRIES", 0)))),
                 max_input_chars=max(100, min(50000, int(_setting("AI_MAX_INPUT_CHARS", 12000)))),
@@ -130,9 +132,9 @@ class LLMConfig:
         if not 1 <= self.timeout <= 60 or not 0 <= self.retries <= 2:
             raise LLMError("invalid_configuration")
         if self.provider == "cloudru" and (self.base_url.rstrip("/") != CLOUDRU_BASE_URL
-                or self.model != CLOUDRU_MODEL or self.fallback_enabled or self.fallback_model or self.folder_id):
+                or self.fallback_enabled or self.fallback_model or self.folder_id):
             raise LLMError("invalid_configuration")
-        if self.experimental_alias_enabled and (self.provider != "cloudru" or self.retries != 0):
+        if not self.model or (self.allowed_models and self.model not in self.allowed_models):
             raise LLMError("invalid_configuration")
 
 
@@ -186,7 +188,7 @@ class LLMClient:
         return {"configured": True, "status": "ready_unverified", "network_checked": False}
 
     def generate_json(self, system: str, context: Mapping[str, Any], *, model: str | None = None,
-                      max_attempts: int = 1, allow_experimental_alias: bool = False) -> LLMResult:
+                      max_attempts: int = 1) -> LLMResult:
         """max_attempts must be covered by caller's token reservation.
 
         Default is one attempt: ambiguous failures may have consumed tokens. This
@@ -194,10 +196,11 @@ class LLMClient:
         """
         cfg = self.config
         cfg.validate()
-        if allow_experimental_alias and not (cfg.provider == "cloudru" and cfg.experimental_alias_enabled):
-            raise LLMError("experimental_mode_disabled")
         selected_model = model or cfg.model
-        if selected_model not in {cfg.model, cfg.fallback_model if cfg.fallback_enabled else cfg.model}:
+        allowed_models = set(cfg.allowed_models or (cfg.model,))
+        if cfg.fallback_enabled:
+            allowed_models.add(cfg.fallback_model)
+        if selected_model not in allowed_models:
             raise LLMError("model_not_allowed")
         content = json.dumps(context, ensure_ascii=False, allow_nan=False)
         if len(system) + len(content) > cfg.max_input_chars:
@@ -253,10 +256,6 @@ class LLMClient:
                     status=http_status, finish_reason=finish_reason, usage=data.get("usage"),
                     request_id=data.get("id"), duration_ms=int((time.monotonic() - started) * 1000),
                     json_valid=json_valid, api_key=cfg.api_key)
-                alias_accepted = (allow_experimental_alias and cfg.experimental_alias_enabled
-                    and selected_model == CLOUDRU_MODEL and data.get("model") == CLOUDRU_OBSERVED_MODEL)
-                if cfg.provider == "cloudru" and data.get("model") != selected_model and not alias_accepted:
-                    raise LLMError("unexpected_model", diagnostic)
                 if finish_reason not in {None, "stop"}:
                     raise LLMError("incomplete_response", diagnostic)
                 if not json_valid:
@@ -264,7 +263,7 @@ class LLMClient:
                 usage = data.get("usage")
                 if not isinstance(usage, dict):
                     raise LLMError("invalid_response", diagnostic)
-                prompt, completion = usage["prompt_tokens"], usage["completion_tokens"]
+                prompt, completion = usage.get("prompt_tokens"), usage.get("completion_tokens")
                 if (not isinstance(payload, dict) or type(prompt) is not int or type(completion) is not int
                         or prompt < 0 or completion < 0 or completion > cfg.max_output_tokens):
                     raise LLMError("invalid_response", diagnostic)

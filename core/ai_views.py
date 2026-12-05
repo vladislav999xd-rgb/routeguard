@@ -27,7 +27,7 @@ def generation_payload(row):
 def overview(request):
     workspace = get_workspace(request)
     authorize(workspace, request.user)
-    allowed_models = sorted({m for m in [settings.AI_MODEL, settings.AI_SCRIPT_MODEL, settings.AI_EXTRACTION_MODEL, settings.AI_FALLBACK_MODEL] if m})
+    allowed_models = sorted(set(settings.AI_ALLOWED_MODELS) | {settings.AI_MODEL, settings.AI_SCRIPT_MODEL, settings.AI_EXTRACTION_MODEL} - {""})
     control = AIWorkspaceSettings.objects.filter(workspace=workspace).first()
     if request.method == "POST":
         data = request.data

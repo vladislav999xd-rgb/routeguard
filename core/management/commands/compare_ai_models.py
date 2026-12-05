@@ -25,22 +25,16 @@ class Command(BaseCommand):
         parser.add_argument("--split", choices=["development", "control", "all"], default="development")
         parser.add_argument("--execute", action="store_true")
         parser.add_argument("--approve-expenses", action="store_true")
-        parser.add_argument("--allow-unverified-model-alias", action="store_true",
-            help="Closed synthetic Cloud.ru lab only; requires separate server flag and explicit execution approval.")
         parser.add_argument("--kind", choices=["extraction", "script", "clinical_context"], default="extraction")
         parser.add_argument("--output", default="")
 
     def handle(self, *args, **options):
-        allowed = {settings.AI_MODEL, settings.AI_SCRIPT_MODEL, settings.AI_EXTRACTION_MODEL, settings.AI_FALLBACK_MODEL} - {""}
+        allowed = set(settings.AI_ALLOWED_MODELS) | {settings.AI_MODEL, settings.AI_SCRIPT_MODEL, settings.AI_EXTRACTION_MODEL}
         if any(m not in allowed for m in options["models"]):
             raise CommandError("Choose exact model IDs already allowed by server configuration; configure one provider endpoint per run.")
         workspace = Workspace.objects.get(pk=options["workspace"])
         user = get_user_model().objects.get(username=options["username"])
         authorize(workspace, user)
-        if options["allow_unverified_model_alias"] and (settings.AI_PROVIDER != "cloudru"
-                or not settings.AI_CLOUDRU_EXPERIMENTAL_ALIAS_ENABLED
-                or settings.AI_RETRIES != 0 or settings.AI_FALLBACK_ENABLED):
-            raise CommandError("Experimental alias mode requires Cloud.ru, server opt-in, zero retries and no fallback.")
         source_cases = script_scenarios() if options["kind"] == "script" else clinical_scenarios() if options["kind"] == "clinical_context" else scenarios()
         cases = [c for c in source_cases if options["split"] == "all" or c["split"] == options["split"]]
         ceiling = sum(len(json.dumps(c, ensure_ascii=False).encode()) + len(SYSTEM_PROMPT.encode()) + 6000 + settings.AI_MAX_OUTPUT_TOKENS + settings.AI_ADDITIONAL_TOKEN_RESERVE for c in cases) * len(options["models"]) * (1 + settings.AI_RETRIES) * (2 if settings.AI_FALLBACK_ENABLED else 1)
@@ -62,8 +56,7 @@ class Command(BaseCommand):
                 for case in cases:
                     if options["kind"] == "script":
                         try:
-                            row = generate(workspace, user, "lab_script", SimpleNamespace(pk=case["id"]),
-                                laboratory=options["allow_unverified_model_alias"])
+                            row = generate(workspace, user, "lab_script", SimpleNamespace(pk=case["id"]))
                         except DomainError as error:
                             records.append({"case_id": case["id"], "model": model, "status": "request_refused", "error_code": error.code,
                                 "complete": False, "clinical_context_metrics": evaluate_clinical_context({}, case, status="request_refused") if options["kind"] == "clinical_context" else None})
@@ -74,8 +67,7 @@ class Command(BaseCommand):
                         study, _ = Study.objects.get_or_create(workspace=workspace, uid=f"AI-LAB-{case['id']}-{patient.pk}", defaults={"patient": patient,
                             "study_type": "Синтетический лабораторный пример", "study_date": date.fromisoformat(case.get("reference_date", "2026-12-04")), "conclusion": case["source"]})
                         try:
-                            row = generate(workspace, user, options["kind"], study,
-                                laboratory=options["allow_unverified_model_alias"])
+                            row = generate(workspace, user, options["kind"], study)
                         except DomainError as error:
                             records.append({"case_id": case["id"], "model": model, "status": "request_refused", "error_code": error.code,
                                 "complete": False, "clinical_context_metrics": evaluate_clinical_context({}, case, status="request_refused") if options["kind"] == "clinical_context" else None})
@@ -130,7 +122,6 @@ class Command(BaseCommand):
                 "output_tokens": sum(r.get("output_tokens", 0) for r in model_rows),
                 "additional_tokens": sum(r.get("additional_tokens", 0) for r in model_rows),
                 "duration_ms": sum(r.get("duration_ms", 0) for r in model_rows)}
-        path.write_text(json.dumps({"kind": options["kind"], "experimental_alias_mode": options["allow_unverified_model_alias"],
-            "warning": "Соответствие идентификаторов не подтверждено провайдером." if options["allow_unverified_model_alias"] else None,
-            "summary": summary, "by_model": by_model, "records": records}, ensure_ascii=False, indent=2), encoding="utf-8")
+        path.write_text(json.dumps({"kind": options["kind"], "summary": summary, "by_model": by_model,
+            "records": records}, ensure_ascii=False, indent=2), encoding="utf-8")
         self.stdout.write(f"Saved {len(records)} measured results: {path}")

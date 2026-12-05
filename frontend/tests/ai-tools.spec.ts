@@ -17,7 +17,10 @@ test('authorized synthetic AI workflow uses explicit actions and reviewed drafts
     else if (path === '/api/ai/route/1/deadlines/') data = {results:[]}
     else if (path === '/api/ai/catalog/') data = {results:[{id:'with_dates',title:'Диагноз и назначения со сроками',source},{id:'without_dates',title:'Назначение без срока',source:'Повторный приём.'}]}
     else if (path === '/api/employees/' || path === '/api/route-plans/') data = []
-    else if (path === '/api/ai/') data = {enabled:true,provider:'test',model:'test-only',budget:1000,used_tokens:0,reserved_tokens:0,services:[{id:1,name:'Повторный приём'}],connection:{configured:true},history:[]}
+    else if (path === '/api/ai/') {
+      if (request.request().method() === 'POST') expect(request.request().postDataJSON().extraction_model).toBe('Qwen/server-approved')
+      data = {enabled:true,provider:'test',model:'test-only',allowed_models:['test-only','Qwen/server-approved'],controls:{enabled:true,script_model:'',extraction_model:'',request_limit:20},budget:1000,used_tokens:0,reserved_tokens:0,services:[{id:1,name:'Повторный приём'}],connection:{configured:true},history:[]}
+    }
     else if (path === '/api/ai/patient/1/study/') { expect(request.request().postDataJSON().case_id).toBe('with_dates'); data = {id:2,conclusion:source} }
     else if (path === '/api/ai/study/2/extract/') data = {id:10,status:'validated',result:{assignments:[assignment],clarifications:[]}}
     else if (path === '/api/ai/study/2/clinical-context/') data = {id:13,status:'validated',result:{emergency:{value:false,quote:'Экстренных состояний нет.'}}}
@@ -33,7 +36,7 @@ test('authorized synthetic AI workflow uses explicit actions and reviewed drafts
   await expect(page.getByRole('button',{name:'Проверить реальное подключение'})).toBeDisabled()
   await page.getByLabel('Разрешаю расход API на диагностический запрос в пределах бюджета').check()
   await page.getByRole('button',{name:'Проверить реальное подключение'}).click()
-  await expect(page.getByText('Фактическая проверка модели: Ответ получен')).toBeVisible()
+  await expect(page.getByText('Фактическая проверка модели: ИИ подключён')).toBeVisible()
   expect(writes).toEqual(['/api/ai/probe/'])
   await page.goto('/app/patients/1')
   await expect(page.getByRole('heading', {name:'Маршрут из синтетического заключения'})).toBeVisible()
@@ -50,8 +53,13 @@ test('authorized synthetic AI workflow uses explicit actions and reviewed drafts
   await expect(analysis.getByRole('button',{name:'Создать проверенный черновик маршрута'})).toBeDisabled()
   await analysis.getByLabel('Я проверил назначения, цитаты, сроки и зависимости').check()
   await expect(analysis.getByRole('button',{name:'Создать проверенный черновик маршрута'})).toBeDisabled()
-  await analysis.getByRole('button',{name:'Извлечь клинический контекст'}).click()
+  await analysis.getByRole('button',{name:'Извлечь диагнозы и клинический контекст'}).click()
   await analysis.getByRole('button',{name:'Создать проверенный черновик маршрута'}).click()
   await expect(analysis.getByRole('link',{name:'Открыть черновик маршрута'})).toHaveAttribute('href','/app/routes/2')
   expect(writes).toEqual(['/api/ai/probe/','/api/ai/route/1/script/','/api/ai/generations/11/approve-script/','/api/ai/patient/1/study/','/api/ai/study/2/extract/','/api/ai/study/2/clinical-context/','/api/ai/generations/10/review/'])
+  await page.goto('/app/settings')
+  await page.getByLabel('Модель анализа заключений и проверки подключения').selectOption('Qwen/server-approved')
+  await page.getByRole('button',{name:'Сохранить настройки ИИ'}).click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(writes.at(-1)).toBe('/api/ai/')
 })

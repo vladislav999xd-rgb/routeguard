@@ -165,21 +165,13 @@ def create_synthetic_study(workspace, patient_id, case_id=None):
     return study
 
 
-def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", expenses_approved=False,
-             laboratory=False):
+def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", expenses_approved=False):
     authorize(workspace, user)
     control = AIWorkspaceSettings.objects.filter(workspace=workspace).first()
     if control and not control.enabled:
         raise DomainError("ИИ выключен администратором демонстрации.", code="ai_disabled")
     if kind not in {"script", "extraction", "clinical_context", "probe", "lab_script"}:
         raise DomainError("Неизвестный тип запроса.")
-    if laboratory:
-        if (settings.AI_PROVIDER != "cloudru" or not settings.AI_CLOUDRU_EXPERIMENTAL_ALIAS_ENABLED
-                or settings.AI_RETRIES != 0 or settings.AI_FALLBACK_ENABLED):
-            raise DomainError("Экспериментальный режим Cloud.ru выключен.", code="experimental_mode_disabled")
-        if kind != "lab_script" and (kind not in {"extraction", "clinical_context"}
-                or not getattr(obj, "uid", "").startswith("AI-LAB-")):
-            raise DomainError("Эксперимент разрешён только для синтетической лаборатории.", status_code=403)
     if kind not in {"probe", "lab_script"}:
         source = obj.study if kind == "script" else obj
         if obj.workspace_id != workspace.pk or source.workspace_id != workspace.pk:
@@ -221,15 +213,18 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         context = {"source_text": obj.conclusion, "services": dict(Service.objects.filter(workspace=workspace).values_list("id", "name")), "reference_date": obj.study_date.isoformat()}
         system = SYSTEM_PROMPT
         model = settings.AI_EXTRACTION_MODEL
-    if control and kind != "probe":
+    if control:
         model = (control.script_model if kind in {"script", "lab_script"} else control.extraction_model) or model
+    allowed_models = set(settings.AI_ALLOWED_MODELS) | {settings.AI_MODEL, settings.AI_SCRIPT_MODEL, settings.AI_EXTRACTION_MODEL}
+    if model not in allowed_models:
+        raise DomainError("Выбранная модель больше не разрешена сервером.", code="model_not_allowed")
     raw = json.dumps(context, ensure_ascii=False, sort_keys=True)
     if len(raw) > settings.AI_MAX_INPUT_CHARS:
         raise DomainError("Входной текст превышает лимит.")
     source_hash = hashlib.sha256(raw.encode()).hexdigest()
     if kind == "clinical_context":
         source_hash = hashlib.sha256(obj.conclusion.encode()).hexdigest()
-    prompt_version = "v2-lab-alias" if laboratory else "v2"
+    prompt_version = "v2"
     base_fingerprint = hashlib.sha256((str(obj.pk if obj else "probe") + kind + raw + model + prompt_version).encode()).hexdigest()
     if retry:
         if not isinstance(request_key, str) or not 8 <= len(request_key) <= 100:
@@ -276,8 +271,7 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
     try:
         client = LLMClient(config)
         try:
-            result = client.generate_json(system, context, model=model, max_attempts=1 + config.retries,
-                allow_experimental_alias=laboratory)
+            result = client.generate_json(system, context, model=model, max_attempts=1 + config.retries)
         except LLMError:
             if not config.fallback_enabled or not config.fallback_model:
                 raise
@@ -325,7 +319,7 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         # Failed calls may have been billed before transport failure: retain reservation.
         known_usage = row.input_tokens + row.output_tokens + row.additional_tokens
         unambiguous = ("result" in locals() and result.attempts == 1 and result.model == model
-            and getattr(result, "returned_model", "") in {"", model} and not fallback_attempted)
+            and not fallback_attempted)
         for counter in (budget, daily_budget):
             if unambiguous:
                 counter.reserved_tokens -= reserve

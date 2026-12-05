@@ -117,22 +117,21 @@ class LLMClientTests(SimpleTestCase):
         self.assertEqual((result.prompt_tokens, result.completion_tokens), (30, 12))
 
     @patch("core.llm_client.build_opener")
-    def test_cloudru_rejects_unexpected_or_missing_response_model(self, opener):
+    def test_cloudru_accepts_valid_response_with_different_or_missing_model(self, opener):
         for model in (None, "paid/other-model"):
             with self.subTest(model=model):
                 opener.return_value.open.return_value = self.response(model=model)
-                with self.assertRaisesRegex(LLMError, "^unexpected_model$"):
-                    LLMClient(self.cloudru_config()).complete_json("JSON", {})
+                result = LLMClient(self.cloudru_config()).complete_json("JSON", {})
+                self.assertEqual(result.model, CLOUDRU_MODEL)
+                self.assertEqual(result.returned_model, model or "")
 
     @patch("core.llm_client.build_opener")
     def test_cloudru_mismatch_retains_only_safe_diagnostic_fields(self, opener):
         opener.return_value.open.return_value = self.response(model="provider/alternate-id", id="chatcmpl-test-1",
             usage={"prompt_tokens": 200, "completion_tokens": 24, "total_tokens": 224,
                    "private_note": "must-not-store"}, extra_private="must-not-store")
-        with self.assertRaises(LLMError) as caught:
-            LLMClient(self.cloudru_config()).complete_json("JSON", {"private": "must-not-store"})
-        self.assertEqual(caught.exception.code, "unexpected_model")
-        diagnostic = caught.exception.diagnostic
+        result = LLMClient(self.cloudru_config()).complete_json("JSON", {"private": "must-not-store"})
+        diagnostic = result.diagnostic
         self.assertEqual(diagnostic["requested_model"], CLOUDRU_MODEL)
         self.assertEqual(diagnostic["returned_model"], "provider/alternate-id")
         self.assertEqual(diagnostic["http_status"], 200)
@@ -152,7 +151,7 @@ class LLMClientTests(SimpleTestCase):
             choices=[{"message": {"content": "not JSON"}, "finish_reason": "stop"}])
         with self.assertRaises(LLMError) as caught:
             LLMClient(self.cloudru_config()).complete_json("JSON", {})
-        self.assertEqual(caught.exception.code, "unexpected_model")
+        self.assertEqual(caught.exception.code, "invalid_response")
         self.assertIsNone(caught.exception.diagnostic["returned_model"])
         self.assertFalse(caught.exception.diagnostic["json_valid"])
 
@@ -167,41 +166,33 @@ class LLMClientTests(SimpleTestCase):
     @patch("core.llm_client.build_opener")
     def test_cloudru_diagnostic_redacts_echoed_key(self, opener):
         opener.return_value.open.return_value = self.response(model="synthetic-test-key", id="synthetic-test-key")
-        with self.assertRaises(LLMError) as caught:
-            LLMClient(self.cloudru_config()).complete_json("JSON", {})
-        self.assertIsNone(caught.exception.diagnostic["returned_model"])
-        self.assertIsNone(caught.exception.diagnostic["request_id"])
-        self.assertNotIn("synthetic-test-key", json.dumps(caught.exception.diagnostic))
+        result = LLMClient(self.cloudru_config()).complete_json("JSON", {})
+        self.assertIsNone(result.diagnostic["returned_model"])
+        self.assertIsNone(result.diagnostic["request_id"])
+        self.assertNotIn("synthetic-test-key", json.dumps(result.diagnostic))
 
     @patch("core.llm_client.build_opener")
-    def test_observed_alias_requires_both_experimental_switches(self, opener):
+    def test_observed_alias_is_informational_in_normal_mode(self, opener):
         opener.return_value.open.return_value = self.response(model=CLOUDRU_OBSERVED_MODEL)
-        config = self.cloudru_config(experimental_alias_enabled=True)
-        with self.assertRaisesRegex(LLMError, "^unexpected_model$"):
-            LLMClient(config).complete_json("JSON", {})
-        opener.return_value.open.return_value = self.response(model=CLOUDRU_OBSERVED_MODEL)
-        result = LLMClient(config).generate_json("JSON", {}, allow_experimental_alias=True)
+        result = LLMClient(self.cloudru_config()).complete_json("JSON", {})
         self.assertEqual(result.model, CLOUDRU_MODEL)
         self.assertEqual(result.returned_model, CLOUDRU_OBSERVED_MODEL)
         self.assertEqual(result.diagnostic["returned_model"], CLOUDRU_OBSERVED_MODEL)
-        self.assertEqual(opener.return_value.open.call_count, 2)
+        opener.return_value.open.assert_called_once()
 
     @patch("core.llm_client.build_opener")
-    def test_experimental_alias_rejects_all_other_model_ids(self, opener):
-        opener.return_value.open.return_value = self.response(model="GigaChat-4-708B-A41B:other")
-        with self.assertRaisesRegex(LLMError, "^unexpected_model$"):
-            LLMClient(self.cloudru_config(experimental_alias_enabled=True)).generate_json(
-                "JSON", {}, allow_experimental_alias=True)
+    def test_cloudru_request_model_must_be_on_server_allowlist(self, opener):
+        config = self.cloudru_config(allowed_models=(CLOUDRU_MODEL, "Qwen/allowed"))
+        opener.return_value.open.return_value = self.response(model="internal-qwen-id")
+        result = LLMClient(config).generate_json("JSON", {}, model="Qwen/allowed")
+        self.assertEqual((result.model, result.returned_model), ("Qwen/allowed", "internal-qwen-id"))
+        with self.assertRaisesRegex(LLMError, "^model_not_allowed$"):
+            LLMClient(config).generate_json("JSON", {}, model="not/allowed")
+        opener.return_value.open.assert_called_once()
 
-    @patch("core.llm_client.build_opener")
-    def test_experimental_call_refused_without_server_switch(self, opener):
-        with self.assertRaisesRegex(LLMError, "^experimental_mode_disabled$"):
-            LLMClient(self.cloudru_config()).generate_json("JSON", {}, allow_experimental_alias=True)
-        opener.assert_not_called()
-
-    def test_experimental_mode_forbids_retries(self):
+    def test_cloudru_rejects_fallback_configuration(self):
         with self.assertRaisesRegex(LLMError, "^invalid_configuration$"):
-            self.cloudru_config(experimental_alias_enabled=True, retries=1).validate()
+            self.cloudru_config(fallback_enabled=True, fallback_model="paid-model").validate()
 
     @patch("core.llm_client.build_opener")
     def test_cloudru_rejects_missing_usage_or_non_json_content(self, opener):
@@ -213,8 +204,8 @@ class LLMClientTests(SimpleTestCase):
         with self.assertRaisesRegex(LLMError, "^invalid_response$"):
             LLMClient(self.cloudru_config()).complete_json("JSON", {})
 
-    def test_cloudru_config_cannot_select_another_endpoint_or_model(self):
-        for changes in ({"model": "paid/other-model"}, {"base_url": "https://elsewhere.test/v1"},
+    def test_cloudru_config_cannot_select_another_endpoint_or_fallback(self):
+        for changes in ({"base_url": "https://elsewhere.test/v1"},
                         {"fallback_enabled": True, "fallback_model": "paid/other-model"}):
             with self.subTest(changes=changes):
                 values = {"enabled": True, "provider": "cloudru", "base_url": CLOUDRU_BASE_URL,

@@ -12,7 +12,7 @@ from core.demo import create_qa_demo_workspace
 from core.exceptions import DomainError
 from core.llm_client import LLMError
 from core.llm_client import CLOUDRU_MODEL, CLOUDRU_OBSERVED_MODEL
-from core.models import AIBudget, AIGeneration, Membership, Route, Service, Workspace
+from core.models import AIBudget, AIGeneration, AIWorkspaceSettings, Membership, Route, Service, Workspace
 
 
 @override_settings(AI_ENABLED=True, AI_MODEL="mock-model", AI_EXTRACTION_MODEL="mock-model",
@@ -102,9 +102,9 @@ class AIServicesTests(TestCase):
         provider.assert_called_once()
 
     @override_settings(AI_PROVIDER="cloudru", AI_MODEL=CLOUDRU_MODEL, AI_SCRIPT_MODEL=CLOUDRU_MODEL,
-                       AI_CLOUDRU_EXPERIMENTAL_ALIAS_ENABLED=True, AI_RETRIES=0, AI_FALLBACK_ENABLED=False)
+                       AI_RETRIES=0, AI_FALLBACK_ENABLED=False)
     @patch("core.ai_services.LLMClient.generate_json")
-    def test_closed_lab_records_both_models_and_holds_unverified_alias_reserve(self, provider):
+    def test_normal_synthetic_lab_records_both_models_and_settles_valid_usage(self, provider):
         from core.ai_lab import script_scenarios
         from types import SimpleNamespace
         case = script_scenarios()[0]
@@ -113,12 +113,12 @@ class AIServicesTests(TestCase):
             "closing":"Спасибо."}, prompt_tokens=30, completion_tokens=20, additional_tokens=0,
             usage_details={"total_tokens":50}, model=CLOUDRU_MODEL, returned_model=CLOUDRU_OBSERVED_MODEL,
             diagnostic={"requested_model":CLOUDRU_MODEL,"returned_model":CLOUDRU_OBSERVED_MODEL}, attempts=1)
-        row = generate(self.workspace, self.user, "lab_script", SimpleNamespace(pk=case["id"]), laboratory=True)
+        row = generate(self.workspace, self.user, "lab_script", SimpleNamespace(pk=case["id"]))
         self.assertEqual(row.status, "validated")
         self.assertEqual((row.model, row.returned_model), (CLOUDRU_MODEL, CLOUDRU_OBSERVED_MODEL))
-        self.assertEqual(row.reservation_status, "held")
-        self.assertEqual(provider.call_args.kwargs["allow_experimental_alias"], True)
-        self.assertGreater(AIBudget.objects.get(pk="project").reserved_tokens, 0)
+        self.assertEqual(row.reservation_status, "settled")
+        self.assertEqual(AIBudget.objects.get(pk="project").reserved_tokens, 0)
+        self.assertEqual(AIBudget.objects.get(pk="project").used_tokens, 50)
         from core.ai_views import generation_payload
         payload = generation_payload(row)
         self.assertEqual(payload["model"], CLOUDRU_MODEL)
@@ -126,12 +126,39 @@ class AIServicesTests(TestCase):
         self.assertIn("не подтверждено провайдером", payload["model_identity_warning"])
 
     @override_settings(AI_PROVIDER="cloudru", AI_MODEL=CLOUDRU_MODEL,
-                       AI_CLOUDRU_EXPERIMENTAL_ALIAS_ENABLED=True, AI_RETRIES=0, AI_FALLBACK_ENABLED=False)
+                       AI_RETRIES=0, AI_FALLBACK_ENABLED=False)
     @patch("core.ai_services.LLMClient.generate_json")
-    def test_experimental_alias_cannot_be_requested_for_normal_probe(self, provider):
-        with self.assertRaises(DomainError):
-            generate(self.workspace, self.user, "probe", expenses_approved=True,
-                     request_key="synthetic-test-key", laboratory=True)
+    def test_normal_probe_accepts_valid_mismatched_response_model(self, provider):
+        from types import SimpleNamespace
+        provider.return_value = SimpleNamespace(payload={"status": "ok"}, prompt_tokens=49,
+            completion_tokens=172, additional_tokens=0, usage_details={"total_tokens":221},
+            model=CLOUDRU_MODEL, returned_model=CLOUDRU_OBSERVED_MODEL,
+            diagnostic={"requested_model":CLOUDRU_MODEL,"returned_model":CLOUDRU_OBSERVED_MODEL}, attempts=1)
+        row = generate(self.workspace, self.user, "probe", expenses_approved=True,
+            request_key="synthetic-test-key")
+        self.assertEqual(row.status, "validated")
+        self.assertEqual(row.reservation_status, "settled")
+        self.assertEqual(AIBudget.objects.get(pk="project").used_tokens, 221)
+
+    @override_settings(AI_ALLOWED_MODELS=("mock-model", "Qwen/server-approved"))
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_workspace_model_selection_applies_to_analysis_and_probe(self, provider):
+        AIWorkspaceSettings.objects.create(workspace=self.workspace, extraction_model="Qwen/server-approved")
+        provider.return_value = SimpleNamespace(payload={"status": "ok"}, prompt_tokens=4,
+            completion_tokens=2, additional_tokens=0, usage_details={}, model="Qwen/server-approved",
+            returned_model="provider/internal-qwen", attempts=1)
+        row = generate(self.workspace, self.user, "probe", expenses_approved=True,
+            request_key="model-choice-probe")
+        self.assertEqual(row.model, "Qwen/server-approved")
+        self.assertEqual(provider.call_args.kwargs["model"], "Qwen/server-approved")
+
+    @override_settings(AI_ALLOWED_MODELS=("mock-model",))
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_removed_workspace_model_is_rejected_before_budget_reservation(self, provider):
+        AIWorkspaceSettings.objects.create(workspace=self.workspace, extraction_model="Qwen/removed")
+        with self.assertRaisesRegex(DomainError, "больше не разрешена"):
+            generate(self.workspace, self.user, "extraction", self.study())
+        self.assertFalse(AIGeneration.objects.exists())
         provider.assert_not_called()
 
     def test_experimental_extraction_cannot_be_confirmed_as_route(self):

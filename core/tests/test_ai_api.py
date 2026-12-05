@@ -36,6 +36,19 @@ class AIAPITests(TestCase):
         self.assertEqual(self.client.post("/api/ai/", {"base_url": "https://attacker.example"}, format="json").status_code, 400)
         self.assertEqual(self.client.post("/api/ai/", {"enabled": True, "request_limit": 1, "script_model": "untrusted"}, format="json").status_code, 400)
 
+    @override_settings(AI_MODEL="GigaChat/GigaChat-4-708B-A41",
+        AI_ALLOWED_MODELS=("GigaChat/GigaChat-4-708B-A41", "Qwen/server-approved"))
+    def test_authorized_demo_can_select_only_server_allowed_models(self):
+        data = {"enabled": True, "request_limit": 10,
+            "script_model": "Qwen/server-approved", "extraction_model": "Qwen/server-approved"}
+        response = self.client.post("/api/ai/", data, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["controls"]["extraction_model"], "Qwen/server-approved")
+        self.assertIn("Qwen/server-approved", response.data["allowed_models"])
+        data["script_model"] = "paid/not-approved"
+        self.assertEqual(self.client.post("/api/ai/", data, format="json").status_code, 400)
+        self.assertEqual(AIWorkspaceSettings.objects.get(workspace=self.workspace).script_model, "Qwen/server-approved")
+
     def test_authenticated_session_requires_csrf(self):
         client = APIClient(enforce_csrf_checks=True)
         client.force_login(self.user)

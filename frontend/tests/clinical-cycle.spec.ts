@@ -33,7 +33,7 @@ test('synthetic no-deadline route requires explicit simulated medical review', a
   await workflow.getByLabel('Учебное заключение').selectOption('without_dates')
   await workflow.getByRole('button',{name:'Подготовить синтетическое заключение'}).click()
   await workflow.getByRole('button',{name:'Извлечь назначения',exact:true}).click()
-  await workflow.getByRole('button',{name:'Извлечь клинический контекст'}).click()
+  await workflow.getByRole('button',{name:'Извлечь диагнозы и клинический контекст'}).click()
   const create=workflow.getByRole('button',{name:'Создать проверенный черновик маршрута'})
   await workflow.getByLabel('Я проверил назначения, цитаты, сроки и зависимости').check()
   await expect(create).toBeDisabled()

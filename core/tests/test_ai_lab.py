@@ -84,15 +84,15 @@ class LabTests(SimpleTestCase):
 
 class ScriptExperimentTests(TestCase):
     @override_settings(AI_PROVIDER="cloudru", AI_MODEL="GigaChat/GigaChat-4-708B-A41",
-        AI_CLOUDRU_EXPERIMENTAL_ALIAS_ENABLED=False, AI_ENABLED=False)
+        AI_ALLOWED_MODELS=("GigaChat/GigaChat-4-708B-A41",), AI_ENABLED=False)
     @patch("core.management.commands.compare_ai_models.generate")
-    def test_experimental_cli_requires_server_switch_before_execution(self, transport):
+    def test_lab_command_refuses_models_outside_server_allowlist(self, transport):
         workspace = create_demo_workspace()
         user = get_user_model().objects.create_user("lab-preflight", is_staff=True)
         Membership.objects.create(workspace=workspace, user=user, role="admin")
-        with self.assertRaisesRegex(CommandError, "server opt-in"):
+        with self.assertRaisesRegex(CommandError, "exact model IDs"):
             call_command("compare_ai_models", workspace=str(workspace.pk), username=user.username,
-                models=["GigaChat/GigaChat-4-708B-A41"], allow_unverified_model_alias=True,
+                models=["not-configured"],
                 stdout=StringIO())
         transport.assert_not_called()
 
