@@ -35,7 +35,7 @@ class ClinicalIntegrationGateTests(TestCase):
     def _reviewed_rule(self, code="I10", current=True, verified=True):
         doc = GuidelineDocument.objects.create(workspace=self.workspace, identifier=f"TEST-{code}-{current}-{verified}",
             version="1", title="SYNTHETIC TEST, NOT A GUIDELINE", approval_year=2026,
-            current=current, icd_codes=[code], age_category="взрослый",
+            current=current, full_section=True, icd_codes=[code], age_category="взрослый",
             source_url="https://cr.minzdrav.gov.ru/recomend/SYNTHETIC_1", section="Учебный раздел",
             source_text=self.source, checksum=__import__("hashlib").sha256(self.source.encode()).hexdigest(),
             expert_verified=verified, verified_by=self.doctor if verified else None)

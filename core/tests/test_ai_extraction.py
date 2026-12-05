@@ -157,6 +157,26 @@ class ExtractionValidationTests(SimpleTestCase):
         with self.assertRaises(ExtractionValidationError):
             validate_extraction(raw, unresolved, {1:"Контрольное исследование"}, date(2026, 12, 4))
 
+    def test_ranges_and_competing_reference_events_never_become_single_dates(self):
+        from core.ai_extraction import resolve_relative_deadline
+        for quote, evidence in (
+            ("Контроль через 2–3 недели.", "через 2–3 недели"),
+            ("Контроль через 2 недели или через 3 недели.", "через 2 недели или через 3 недели"),
+            ("Контроль через 10 дней после операции 04.12.2026 и после визита 05.12.2026.", "через 10 дней"),
+            ("Контроль через 10 дней после операции и после визита.", "через 10 дней"),
+        ):
+            with self.subTest(quote=quote):
+                self.assertIsNone(resolve_relative_deadline(quote, quote, evidence, date(2026, 12, 4)))
+                item = {**self.payload()["assignments"][0], "title": "Контроль", "quote": quote,
+                        "due_date": None, "date_quote": evidence, "service_id": None}
+                result = validate_extraction({"assignments": [item], "clarifications": []}, quote, {}, date(2026, 12, 4))
+                self.assertIsNone(result["assignments"][0]["due_date"])
+                self.assertEqual(result["assignments"][0]["date_quote"], evidence)
+                self.assertTrue(result["clarifications"])
+                item["due_date"] = "2026-12-14"
+                with self.assertRaises(ExtractionValidationError):
+                    validate_extraction({"assignments": [item], "clarifications": []}, quote, {}, date(2026, 12, 4))
+
     def test_show03_saved_gold_is_resolved_without_changing_gold(self):
         from core.ai_lab import showcase_scenarios
         case = next(row for row in showcase_scenarios() if row["id"] == "SHOW-03")

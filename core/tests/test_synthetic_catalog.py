@@ -58,7 +58,7 @@ class SyntheticCatalogTests(TestCase):
         # Test fixture only. This text is NEVER installed by startup/import or presented as a real guideline.
         fixture_text = 'СИНТЕТИЧЕСКАЯ ТЕСТОВАЯ ФИКСТУРА. Не клиническая рекомендация. Проверяемый интервал 5–7 дней после события.'
         MedicalReviewer.objects.create(workspace=self.workspace,user=self.user,verified=True,verification_reference='TEST ONLY role')
-        document = GuidelineDocument.objects.create(workspace=self.workspace,identifier='SYNTHETIC-FIXTURE-ONLY',version='test',title='ТЕСТОВАЯ ФИКСТУРА, НЕ ОФИЦИАЛЬНАЯ КР',approval_year=2026,current=True,icd_codes=['I10'],age_category='взрослый',source_url='https://cr.minzdrav.gov.ru/',section='TEST ONLY',source_text=fixture_text,checksum=checksum(fixture_text),expert_verified=True,verified_by=self.user)
+        document = GuidelineDocument.objects.create(workspace=self.workspace,identifier='SYNTHETIC-FIXTURE-ONLY',version='test',title='ТЕСТОВАЯ ФИКСТУРА, НЕ ОФИЦИАЛЬНАЯ КР',approval_year=2026,current=True,full_section=True,icd_codes=['I10'],age_category='взрослый',source_url='https://cr.minzdrav.gov.ru/',section='TEST ONLY',source_text=fixture_text,checksum=checksum(fixture_text),expert_verified=True,verified_by=self.user)
         ClinicalDeadlineRule.objects.create(workspace=self.workspace,guideline=document,identifier='SYNTHETIC-TEST-RULE',assignment_kind='follow_up',service_name=item['title'],diagnosis_codes=['I10'],conditions={},required_information=[],exclusions={},reference_event='event:visit',minimum_interval=5,maximum_interval=7,unit='days',evidence_quote='Проверяемый интервал 5–7 дней после события.',expert_verified=True,verified_by=self.user)
         context = {'icd_codes':{'value':['I10'],'quote':'код I10.'},'age_category':{'value':'взрослый','quote':'Возрастная категория: взрослый.'},'event:visit':{'value':'2026-12-04','quote':'Событие первичного приёма: 04.12.2026.'},'emergency':{'value':False,'quote':'Экстренных состояний нет.'}}
         proposal = propose_deadline(self.workspace,study,item,context)
@@ -71,4 +71,13 @@ class SyntheticCatalogTests(TestCase):
         self.assertEqual(route.status,'draft')
         self.assertEqual(route.steps.get().due_date.isoformat(),chosen)
         self.assertEqual(confirm_route(self.workspace,route.pk,self.user).status,'active')
+        from core.services import add_document, complete_step
+        from core.models import Document
+        step = route.steps.get()
+        add_document(self.workspace, step.pk, 'СИНТЕТИЧЕСКОЕ подтверждение этапа', self.user,
+            kind=Document.Kind.CONFIRMATION)
+        complete_step(self.workspace, step.pk, self.user)
+        route.refresh_from_db()
+        self.assertEqual(route.status, 'completed')
+        self.assertTrue(route.events.filter(event_type='route_completed').exists())
         self.assertEqual(transport.call_count,1)

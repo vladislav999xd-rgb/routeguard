@@ -39,7 +39,7 @@ class KnowledgeBackupTests(TestCase):
         approve_document(self.source, self.doctor, self.document.pk)
         # Synthetic medical reviewer simulation for backup tests only. Imports
         # themselves never confirm that a guideline version is current.
-        GuidelineDocument.objects.filter(pk=self.document.pk).update(current=True)
+        GuidelineDocument.objects.filter(pk=self.document.pk).update(current=True, full_section=True)
         self.rule = create_rule_draft(self.source, self.admin, self.document.pk, {
             "identifier": "BACKUP-TEST-RULE", "assignment_kind": "consultation", "service_name": "Контрольная консультация",
             "diagnosis_codes": ["Z00.0"], "conditions": {"stage": "стабильная"}, "required_information": ["stage"],

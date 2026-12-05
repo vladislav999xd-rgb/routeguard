@@ -47,7 +47,7 @@ class CompetingRuleTests(TestCase):
         doc = GuidelineDocument.objects.create(
             workspace=self.workspace, identifier=f"SYNTHETIC-{name}", version="test-1",
             title="Синтетическое контрольное правило", approval_year=2026,
-            current=True, icd_codes=[code], age_category="Взрослый",
+            current=True, full_section=True, icd_codes=[code], age_category="Взрослый",
             source_url="https://cr.minzdrav.gov.ru/", section="synthetic-test",
             source_text=text, checksum=checksum(text), expert_verified=True,
             verified_by=self.reviewer,

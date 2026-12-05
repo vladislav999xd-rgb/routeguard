@@ -74,7 +74,7 @@ def validate_context(context, source):
 
 def search_guidelines(workspace, query, diagnosis_codes=None, *, limit=20):
     """Lexical RAG retrieval. Only expert-verified current local sources are retrievable."""
-    qs = GuidelineDocument.objects.filter(workspace=workspace, current=True, expert_verified=True)
+    qs = GuidelineDocument.objects.filter(workspace=workspace, full_section=True, current=True, expert_verified=True)
     terms = [t for t in query.split() if len(t) > 2][:12]
     if not terms and not diagnosis_codes:
         return qs.none()
@@ -96,7 +96,7 @@ def search_guidelines(workspace, query, diagnosis_codes=None, *, limit=20):
 
 def validate_rule(rule):
     doc = rule.guideline
-    if rule.workspace_id != doc.workspace_id or not doc.current or not doc.expert_verified or not rule.expert_verified:
+    if rule.workspace_id != doc.workspace_id or not doc.full_section or not doc.current or not doc.expert_verified or not rule.expert_verified:
         raise DomainError("Правило или версия документа не подтверждены экспертом.")
     if not doc.verified_by_id or not rule.verified_by_id:
         raise DomainError("Не указан проверивший медицинский специалист.")
@@ -132,16 +132,24 @@ def determine_deadline(workspace, source, reference_date, assignment, context):
         return result, None
     # Existing extraction validator verifies physician dates using their source span.
     if assignment.get("due_date"):
-        from .ai_extraction import _supported_date
+        from .ai_extraction import _supported_date, relative_deadline_details
         try:
             deadline = date.fromisoformat(assignment["due_date"])
         except (ValueError, TypeError):
             raise DomainError("Неверный срок врача.") from None
         evidence = assignment.get("date_quote")
-        if not isinstance(evidence, str) or evidence not in assignment["quote"] or not _supported_date(deadline, evidence, reference_date):
+        if not isinstance(evidence, str) or evidence not in assignment["quote"]:
+            raise DomainError("Срок врача не подтверждён исходным текстом.")
+        details = relative_deadline_details(source, assignment["quote"], evidence, reference_date)
+        if re.search(r"\bчерез\s+\d", evidence, re.I):
+            valid = bool(details and details["date"] == deadline)
+        else:
+            valid = _supported_date(deadline, evidence, reference_date)
+        if not valid:
             raise DomainError("Срок врача не подтверждён исходным текстом.")
         routine_confirmed = facts.get("emergency") is False
-        return {**result, "deadline_source": "physician", "reference_event": "conclusion", "reference_date": reference_date.isoformat(),
+        return {**result, "deadline_source": "physician", "reference_event": details["reference_event"] if details else "conclusion",
+            "reference_date": (details["reference_date"] if details else reference_date).isoformat(),
             "earliest_date": deadline.isoformat(), "latest_date": deadline.isoformat(), "evidence_quote": evidence,
             "applicability_status": "physician_specified" if routine_confirmed else "requires_clarification",
             "missing_information": [] if routine_confirmed else ["emergency: подтвердите плановый характер помощи у медицинского специалиста"],
@@ -171,7 +179,7 @@ def determine_deadline(workspace, source, reference_date, assignment, context):
             return result, None
     candidates, missing = [], set()
     evidence_ids = list(search_guidelines(workspace, str(assignment.get("title", "")), codes, limit=None).values_list("id", flat=True))
-    rules = ClinicalDeadlineRule.objects.filter(workspace=workspace, guideline_id__in=evidence_ids, expert_verified=True, guideline__current=True, guideline__expert_verified=True).select_related("guideline")
+    rules = ClinicalDeadlineRule.objects.filter(workspace=workspace, guideline_id__in=evidence_ids, expert_verified=True, guideline__full_section=True, guideline__current=True, guideline__expert_verified=True).select_related("guideline")
     for rule in rules:
         if rule.assignment_kind != assignment.get("kind") or not equivalent_service(workspace, rule.service_name, str(assignment.get("title", ""))):
             continue

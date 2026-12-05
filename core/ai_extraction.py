@@ -174,6 +174,11 @@ def _supported_date(value, evidence, reference):
 
 
 def resolve_relative_deadline(source_text, quote, date_quote, reference_date):
+    details = relative_deadline_details(source_text, quote, date_quote, reference_date)
+    return details["date"] if details else None
+
+
+def relative_deadline_details(source_text, quote, date_quote, reference_date):
     """Resolve only an unambiguous offset from the dated conclusion or dated event.
 
     ``reference_date`` is the trusted study/conclusion date supplied by the backend.
@@ -183,6 +188,8 @@ def resolve_relative_deadline(source_text, quote, date_quote, reference_date):
     from .medical_terms import dates_in_text
     if not isinstance(date_quote, str) or date_quote not in quote or quote not in source_text:
         return None
+    if re.search(r"\d\s*(?:[-–—]|до|или)\s*\d", date_quote, re.I):
+        return None
     matches = list(re.finditer(r"через\s+(\d{1,3})\s*(д(?:ень|ня|ней)|недел(?:ю|и|ь)|месяц(?:а|ев)?)\b", date_quote, re.I))
     if len(matches) != 1:
         return None
@@ -191,22 +198,28 @@ def resolve_relative_deadline(source_text, quote, date_quote, reference_date):
         return None
     suffix = matches[0][2].casefold()
     unit = "days" if suffix.startswith("д") else "weeks" if suffix.startswith("н") else "months"
-    event = re.search(r"(?:после|от\s+даты)\s+", quote, re.I)
-    if event:
+    event_markers = list(re.finditer(r"(?:после|от\s+даты)\s+", quote, re.I))
+    if len(event_markers) > 1:
+        return None
+    if event_markers:
+        event = event_markers[0]
         dates = set(dates_in_text(quote[event.start():]))
         if len(dates) != 1:
             return None
         anchor = dates.pop()
+        reference_event = "documented_event"
     elif type(reference_date) is date:
         if dates_in_text(quote):
             return None
         anchor = reference_date
+        reference_event = "conclusion"
     else:
         return None
     from .clinical_deadlines import calendar_date
     from .exceptions import DomainError
     try:
-        return calendar_date(anchor, amount, unit)
+        return {"date": calendar_date(anchor, amount, unit), "reference_date": anchor,
+                "reference_event": reference_event, "unit": unit, "amount": amount}
     except (ValueError, OverflowError, DomainError):
         return None
 

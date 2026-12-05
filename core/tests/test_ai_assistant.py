@@ -44,6 +44,8 @@ class CoordinatorAiAdapterTests(TestCase):
         context = build_provider_context(self.route)
         self.assertNotIn("patient", context)
         self.assertNotIn("conclusion", context)
+        self.assertNotIn("due_date", str(context))
+        self.assertNotIn(self.route.due_date.isoformat(), str(context))
         self.assertEqual([step["title"] for step in context["approved_steps"]], ["Консультация по результатам", "Контрольное исследование"])
 
     def test_valid_provider_returns_reviewable_draft(self):
@@ -62,6 +64,7 @@ class CoordinatorAiAdapterTests(TestCase):
         safe = ValidProvider().generate_script(build_provider_context(self.route))
         self.assertEqual(validate_provider_draft(safe)["offer"], safe["offer"])
         for unsafe in ("Предлагаю записать вас на 18 декабря.", "Вы записаны на завтра.",
-                       "Запись подтверждена.", "Могу записать на 18.12.2026."):
+                       "Запись подтверждена.", "Могу записать на 18.12.2026.",
+                       "Проверьте слоты для пациента и сообщите мне."):
             with self.subTest(unsafe=unsafe), self.assertRaises(ScriptValidationError):
                 validate_provider_draft({**safe, "offer": unsafe})

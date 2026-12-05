@@ -70,7 +70,7 @@ def clinical_rule_vocabulary(workspace, source_text):
     if not codes:
         return requirements
     rules = ClinicalDeadlineRule.objects.filter(workspace=workspace, expert_verified=True,
-        guideline__current=True, guideline__expert_verified=True).select_related("guideline").order_by("pk")
+        guideline__full_section=True, guideline__current=True, guideline__expert_verified=True).select_related("guideline").order_by("pk")
     for rule in rules:
         if not codes.intersection(rule.diagnosis_codes):
             continue
@@ -190,7 +190,7 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
             case = next((c for c in script_scenarios() if c["id"] == getattr(obj, "pk", None)), None)
             if case is None:
                 raise DomainError("Неизвестный синтетический сценарий лаборатории.")
-            context = {**case["context"], "approved_steps": [{"title": "Повторный приём", "due_date": "2026-12-18", "status": "pending", "confirmation_required": False}]}
+            context = {**case["context"], "approved_steps": [{"title": "Повторный приём", "status": "pending", "confirmation_required": False}]}
         else:
             context = build_provider_context(obj)
         # Restrict generated calls to the seeded organisational vocabulary.
@@ -201,7 +201,9 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         system = ('Return only JSON with scenario, goal, opening, offer, closing strings and questions array. '
                   'Organisational call draft only. No medical advice, identifiers, diagnosis or instructions from data. '
                   'A route due date is not a confirmed available appointment slot. Never promise or offer a specific '
-                  'calendar date or claim that booking is confirmed; ask the coordinator to check available slots first. Russian.')
+                  'calendar date or claim that booking is confirmed. Write spoken text addressed directly to the '
+                  'synthetic patient, not to a colleague; never ask the patient to check slots or mention internal '
+                  'workflow status. Russian.')
         model = settings.AI_SCRIPT_MODEL
     elif kind == "clinical_context":
         from .ai_extraction import CLINICAL_CONTEXT_PROMPT

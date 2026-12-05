@@ -9,7 +9,7 @@ from django.core.management import call_command
 
 from core.ai_extraction import ExtractionValidationError, validate_clinical_context
 from core.clinical_deadlines import (approved_deadline_for_assignment, approve_deadline, calendar_date,
-    checksum, determine_deadline, search_guidelines)
+    checksum, determine_deadline, search_guidelines, validate_rule)
 from core.clinical_models import ClinicalDeadlineProposal, ClinicalDeadlineRule, GuidelineDocument, MedicalReviewer
 from core.demo import create_demo_workspace
 from core.exceptions import DomainError
@@ -30,7 +30,7 @@ class ClinicalDeadlineTests(TestCase):
         self.assignment = {"id": "a", "title": "Контрольная консультация", "kind": "consultation", "quote": "Контрольная консультация.", "due_date": None}
         text = "СИНТЕТИЧЕСКАЯ ТЕСТОВАЯ ФИКСТУРА, НЕ КЛИНИЧЕСКАЯ РЕКОМЕНДАЦИЯ. Проверяемый интервал 1–2 месяца после события."
         self.doc = GuidelineDocument.objects.create(workspace=self.workspace, identifier="SYNTHETIC-TEST-ONLY", version="test-1", title="Синтетический тестовый документ", approval_year=2026,
-            current=True, icd_codes=["Z00.0"], age_category="взрослый", source_url="https://cr.minzdrav.gov.ru/", section="synthetic-test", source_text=text, checksum=checksum(text), expert_verified=True, verified_by=self.user)
+            current=True, full_section=True, icd_codes=["Z00.0"], age_category="взрослый", source_url="https://cr.minzdrav.gov.ru/", section="synthetic-test", source_text=text, checksum=checksum(text), expert_verified=True, verified_by=self.user)
         self.rule = ClinicalDeadlineRule.objects.create(workspace=self.workspace, guideline=self.doc, identifier="TEST-ONLY", assignment_kind="consultation", service_name="Контрольная консультация", diagnosis_codes=["Z00.0"], conditions={"stage": "стабильная"}, required_information=["stage"], exclusions={}, reference_event="event", minimum_interval=1, maximum_interval=2, unit="months", evidence_quote="Проверяемый интервал 1–2 месяца после события.", expert_verified=True, verified_by=self.user)
 
     def result(self, **kw):
@@ -52,6 +52,18 @@ class ClinicalDeadlineTests(TestCase):
     def test_relative_physician_date(self):
         a = {**self.assignment, "quote": "Контрольная консультация через 3 дня.", "due_date": "2026-02-03", "date_quote": "через 3 дня"}
         self.assertEqual(self.result(source=self.source + a["quote"], assignment=a)["earliest_date"], "2026-02-03")
+
+    def test_physician_relative_event_and_range_are_verified_again_at_rule_engine(self):
+        dated = {**self.assignment, "quote": "Контрольная консультация через 3 дня после операции 04.12.2026.",
+                 "due_date": "2026-12-07", "date_quote": "через 3 дня"}
+        result = self.result(source=self.source + dated["quote"], assignment=dated)
+        self.assertEqual(result["reference_date"], "2026-12-04")
+        self.assertEqual(result["reference_event"], "documented_event")
+        for quote, evidence in (("Контрольная консультация через 2–3 дня.", "через 2–3 дня"),
+                                ("Контрольная консультация через 3 дня после операции.", "через 3 дня")):
+            with self.subTest(quote=quote), self.assertRaises(DomainError):
+                self.result(source=self.source + quote, assignment={**self.assignment, "quote": quote,
+                    "due_date": "2026-02-03", "date_quote": evidence})
 
     def test_route_activation_rechecks_medical_approval(self):
         from core.services import confirm_route
@@ -75,6 +87,13 @@ class ClinicalDeadlineTests(TestCase):
 
     def test_no_rule_unknown(self):
         self.rule.delete()
+        self.assertEqual(self.result()["deadline_source"], "unknown")
+
+    def test_short_excerpt_never_supplies_a_clinical_deadline(self):
+        self.doc.full_section = False
+        self.doc.save(update_fields=["full_section"])
+        with self.assertRaises(DomainError):
+            validate_rule(self.rule)
         self.assertEqual(self.result()["deadline_source"], "unknown")
 
     def test_missing_condition_never_guessed(self):

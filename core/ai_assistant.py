@@ -18,7 +18,6 @@ class CoordinatorScriptProvider(Protocol):
 class ApprovedStepContext:
     title: str
     status: str
-    due_date: str
     confirmation_required: bool
 
 
@@ -55,6 +54,7 @@ UNCONFIRMED_DATE = re.compile(
     r"\b\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\b|"
     r"\b(?:завтра|послезавтра)\b|"
     r"\b(?:в|во)\s+(?:понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье)\b", re.I)
+INTERNAL_COORDINATION = re.compile(r"\b(?:пациент(?:ом|у|а)|слот(?:ы|ов|ам)?|pending)\b", re.I)
 
 
 def build_provider_context(route: Route) -> dict[str, Any]:
@@ -63,7 +63,6 @@ def build_provider_context(route: Route) -> dict[str, Any]:
         ApprovedStepContext(
             title=step.title if step.title in safe_titles else "Подтверждённый организационный этап",
             status=step.status,
-            due_date=step.due_date.isoformat(),
             confirmation_required=step.confirmation_required,
         )
         for step in route.steps.order_by("sequence", "id")
@@ -109,6 +108,9 @@ def validate_provider_draft(payload: Mapping[str, Any]) -> dict[str, Any]:
     # promise a concrete date; staff can offer a slot only after checking it.
     if UNCONFIRMED_DATE.search(combined) or re.search(r"\b(?:вы\s+записаны|запись\s+подтверждена|место\s+забронировано)\b", combined):
         raise ScriptValidationError("A concrete appointment needs a confirmed available slot.")
+    spoken = " ".join([cleaned["opening"], cleaned["offer"], cleaned["closing"], *cleaned["questions"]]).casefold()
+    if INTERNAL_COORDINATION.search(spoken):
+        raise ScriptValidationError("The call draft must address the patient, not internal staff.")
     if re.search(r"\b[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\+7|8)[\s()-]*\d[\d\s()-]{8,}", combined):
         raise ScriptValidationError("Personal contact identifiers are not allowed.")
     return cleaned

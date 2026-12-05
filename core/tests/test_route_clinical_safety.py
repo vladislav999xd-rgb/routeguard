@@ -108,7 +108,7 @@ class ClinicalSlotWindowTests(TestCase):
             "quote":"Повторный приём.", "due_date":None}
         text = "СИНТЕТИЧЕСКАЯ ТЕСТОВАЯ ФИКСТУРА, НЕ КЛИНИЧЕСКАЯ РЕКОМЕНДАЦИЯ. Проверяемый интервал 5–7 дней после события."
         doc = GuidelineDocument.objects.create(workspace=self.workspace, identifier="SYNTHETIC-SLOT-TEST",
-            version="1", title="Учебная фикстура", approval_year=2026, current=True, icd_codes=["I10"],
+            version="1", title="Учебная фикстура", approval_year=2026, current=True, full_section=True, icd_codes=["I10"],
             age_category="взрослый", source_url="https://cr.minzdrav.gov.ru/", section="test",
             source_text=text, checksum=checksum(text), expert_verified=True, verified_by=self.user)
         ClinicalDeadlineRule.objects.create(workspace=self.workspace, guideline=doc,
