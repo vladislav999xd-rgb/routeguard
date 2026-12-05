@@ -23,7 +23,7 @@ test('authorized synthetic AI workflow uses explicit actions and reviewed drafts
     }
     else if (path === '/api/ai/patient/1/study/') { expect(request.request().postDataJSON().case_id).toBe('with_dates'); data = {id:2,conclusion:source} }
     else if (path === '/api/ai/study/2/extract/') data = {id:10,status:'validated',result:{assignments:[assignment],clarifications:[]}}
-    else if (path === '/api/ai/study/2/clinical-context/') data = {id:13,status:'validated',result:{emergency:{value:false,quote:'Экстренных состояний нет.'}}}
+    else if (path === '/api/ai/study/2/clinical-context/') data = {id:13,status:'validated',result:{emergency:{value:false,quote:'Экстренных состояний нет.'}},clarification_questions:['Уточните диагноз по заключению врача.']}
     else if (path === '/api/ai/generations/10/review/') { expect(request.request().postDataJSON().confirmed).toBe(true); data = {route_id:2,status:'draft'} }
     else if (path === '/api/ai/route/1/script/') data = {id:11,status:'validated',result:{...assistant,source:'provider_draft',opening:'Здравствуйте. Это проверяемый черновик.'}}
     else if (path === '/api/ai/generations/11/approve-script/') { expect(request.request().postDataJSON().confirmed).toBe(true);data = {id:11,status:'validated',reviewed_at:'2026-12-04T10:00:00Z',reviewed_by:'Демонстратор',result:{...assistant,source:'provider_draft',opening:'Здравствуйте. Это проверяемый черновик.'}} }
@@ -54,6 +54,7 @@ test('authorized synthetic AI workflow uses explicit actions and reviewed drafts
   await analysis.getByLabel('Я проверил назначения, цитаты, сроки и зависимости').check()
   await expect(analysis.getByRole('button',{name:'Создать проверенный черновик маршрута'})).toBeDisabled()
   await analysis.getByRole('button',{name:'Извлечь диагнозы и клинический контекст'}).click()
+  await expect(analysis.getByText('Уточните диагноз по заключению врача.')).toBeVisible()
   await analysis.getByRole('button',{name:'Создать проверенный черновик маршрута'}).click()
   await expect(analysis.getByRole('link',{name:'Открыть черновик маршрута'})).toHaveAttribute('href','/app/routes/2')
   expect(writes).toEqual(['/api/ai/probe/','/api/ai/route/1/script/','/api/ai/generations/11/approve-script/','/api/ai/patient/1/study/','/api/ai/study/2/extract/','/api/ai/study/2/clinical-context/','/api/ai/generations/10/review/'])
