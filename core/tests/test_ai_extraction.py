@@ -3,7 +3,7 @@ from datetime import date
 
 from django.test import SimpleTestCase
 
-from core.ai_extraction import ExtractionValidationError, extract_with_provider, validate_extraction
+from core.ai_extraction import ExtractionValidationError, extract_with_provider, normalize_response_structure, validate_clinical_context, validate_extraction
 
 
 class ExtractionValidationTests(SimpleTestCase):
@@ -61,6 +61,16 @@ class ExtractionValidationTests(SimpleTestCase):
         p["assignments"][0].update(due_date=None, date_quote=None)
         self.assertIn("a: missing_deadline", self.validate(p)["warnings"])
 
+    def test_date_quote_without_normalized_date_stays_unconfirmed(self):
+        p = self.payload()
+        p["assignments"][0]["due_date"] = None
+        result = self.validate(p)
+        self.assertIn("a: date_evidence_without_normalized_date", result["warnings"])
+        self.assertIsNone(result["assignments"][0]["due_date"])
+        p["assignments"][0]["date_quote"] = "Несуществующая цитата"
+        with self.assertRaises(ExtractionValidationError):
+            self.validate(p)
+
     def test_invented_date_rejected(self):
         p = self.payload()
         p["assignments"][0]["due_date"] = "2026-12-19"
@@ -70,8 +80,62 @@ class ExtractionValidationTests(SimpleTestCase):
     def test_unsupported_quote_rejected(self):
         p = self.payload()
         p["assignments"][0]["quote"] = "Провести операцию."
+        result = self.validate(p)
+        self.assertEqual(result["assignments"], [])
+        self.assertEqual(result["rejected_assignments"][0]["id"], "a")
+        self.assertTrue(result["clarifications"])
+
+    def test_normalizer_only_changes_technical_shape(self):
+        item = self.payload()["assignments"][0]
+        item.update(id=7, kind=" FOLLOW_UP ", service_id="1", depends_on=[])
+        for field in ("date_quote", "dependency_quote", "condition"):
+            item.pop(field)
+        raw = {"assignments": [item], "clarifications": []}
+        normalized = normalize_response_structure(raw)
+        self.assertEqual(normalized["assignments"][0]["id"], "7")
+        self.assertEqual(normalized["assignments"][0]["service_id"], 1)
+        self.assertEqual(normalized["assignments"][0]["depends_on"], [])
+        self.assertEqual(normalized["assignments"][0]["quote"], self.source)
+        self.assertEqual(normalized["assignments"][0]["due_date"], item["due_date"])
+        self.assertEqual(normalized["clarifications"], [])
+        item.pop("depends_on")
         with self.assertRaises(ExtractionValidationError):
-            self.validate(p)
+            self.validate({"assignments": [item], "clarifications": []})
+
+    def test_string_emergency_flag_requires_explicit_source_evidence(self):
+        source = "Экстренных состояний нет."
+        payload = {"emergency": {"value": "false", "quote": source}}
+        self.assertEqual(validate_clinical_context(normalize_response_structure(payload, kind="clinical_context"), source),
+                         {"emergency": {"value": False, "quote": source}})
+        with self.assertRaises(ExtractionValidationError):
+            validate_clinical_context(normalize_response_structure(
+                {"emergency": {"value": "false", "quote": "Нет данных."}}, kind="clinical_context"), source)
+
+    def test_script_question_string_is_wrapped_without_rewriting_text(self):
+        payload = {"scenario": "Учебный звонок", "questions": "Удобно говорить?"}
+        result = normalize_response_structure(payload, kind="script")
+        self.assertEqual(result["questions"], ["Удобно говорить?"])
+        self.assertEqual(result["scenario"], payload["scenario"])
+
+    def test_unsupported_proposal_does_not_hide_supported_one(self):
+        p = self.payload()
+        bad = deepcopy(p["assignments"][0])
+        bad.update(id="bad", quote="Несуществующее назначение.")
+        p["assignments"].append(bad)
+        result = self.validate(p)
+        self.assertEqual([item["id"] for item in result["assignments"]], ["a"])
+        self.assertEqual([item["id"] for item in result["rejected_assignments"]], ["bad"])
+
+    def test_dependent_proposal_is_not_accepted_after_predecessor_rejection(self):
+        p = self.payload()
+        p["assignments"][0]["quote"] = "Несуществующее назначение."
+        dependent = deepcopy(self.payload()["assignments"][0])
+        dependent.update(id="next", depends_on=["a"], dependency_quote="После консультации")
+        p["assignments"].append(dependent)
+        source = self.source + " После консультации назначить контроль."
+        result = validate_extraction(p, source, {1: "Повторная консультация"}, date(2026, 12, 4))
+        self.assertEqual(result["assignments"], [])
+        self.assertEqual({item["id"] for item in result["rejected_assignments"]}, {"a", "next"})
 
     def test_duplicate_rejected(self):
         p = self.payload()

@@ -225,7 +225,7 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
     source_hash = hashlib.sha256(raw.encode()).hexdigest()
     if kind == "clinical_context":
         source_hash = hashlib.sha256(obj.conclusion.encode()).hexdigest()
-    prompt_version = "v4" if kind == "extraction" else "v2"
+    prompt_version = "v6" if kind == "extraction" else "v3" if kind == "clinical_context" else "v2"
     base_fingerprint = hashlib.sha256((str(obj.pk if obj else "probe") + kind + raw + model + prompt_version).encode()).hexdigest()
     if retry:
         if not isinstance(request_key, str) or not 8 <= len(request_key) <= 100:
@@ -286,21 +286,23 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         row.model = result.model
         row.returned_model = (getattr(result, "returned_model", "") or
             (result.diagnostic.get("returned_model") or "" if getattr(result, "diagnostic", None) else ""))
+        from .ai_extraction import normalize_response_structure
+        provider_payload = normalize_response_structure(result.payload, kind=kind)
         if kind == "probe":
-            if result.payload != {"status": "ok"}:
+            if provider_payload != {"status": "ok"}:
                 raise LLMError("invalid_diagnostic_reply")
             row.result = {"status": "available", "message": "Модель ответила на диагностический запрос."}
         elif kind in {"script", "lab_script"}:
-            draft = validate_provider_draft(result.payload)
+            draft = validate_provider_draft(provider_payload)
             row.result = {**(build_call_assistant(obj) if kind == "script" else {}), **draft, "source": "provider_draft", "review_required": True,
                 "full_text": "\n\n".join([draft["opening"], *draft["questions"], draft["offer"], draft["closing"]]),
                 "context_hash": hashlib.sha256(raw.encode()).hexdigest()}
         elif kind == "clinical_context":
             from .ai_extraction import validate_clinical_context
-            row.result = validate_clinical_context(result.payload, obj.conclusion)
+            row.result = validate_clinical_context(provider_payload, obj.conclusion)
         else:
             from .ai_extraction import validate_extraction
-            row.result = validate_extraction(result.payload, obj.conclusion, dict(Service.objects.filter(workspace=workspace).values_list("id", "name")), obj.study_date)
+            row.result = validate_extraction(provider_payload, obj.conclusion, dict(Service.objects.filter(workspace=workspace).values_list("id", "name")), obj.study_date)
         row.status = "validated"
     except LLMError as error:
         row.status, row.error_code = "rejected", error.code
@@ -353,6 +355,8 @@ def review(workspace, user, generation_id, assignments):
     if not row.source_hash or row.source_hash != current_hash:
         raise DomainError("Источник или справочник изменились. Выполните анализ заново.", status_code=409)
     original = row.result.get("assignments", [])
+    if row.result.get("rejected_assignments"):
+        raise DomainError("Модель предложила неподтверждённое назначение. Проверьте его и остальные назначения; требуется новый анализ исходного заключения.")
     if not isinstance(assignments, list) or {a.get("id") for a in assignments if isinstance(a, dict)} != {a.get("id") for a in original} or len(assignments) != len(original):
         raise DomainError("Нельзя пропускать извлечённые назначения при подтверждении.")
     from .ai_extraction import ExtractionValidationError, validate_extraction

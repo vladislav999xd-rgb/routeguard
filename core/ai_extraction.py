@@ -7,7 +7,7 @@ import re
 from datetime import date, timedelta
 from typing import Mapping
 
-PROMPT_VERSION = "assignments-v1"
+PROMPT_VERSION = "assignments-v2"
 MAX_SOURCE_CHARS = 12000
 KINDS = {"examination", "laboratory", "consultation", "follow_up", "procedure"}
 FIELDS = {"id", "title", "kind", "service_id", "quote", "due_date", "date_quote", "depends_on", "dependency_quote", "condition"}
@@ -25,10 +25,16 @@ Every output requires human review and may never activate a route automatically.
 Return one compact JSON object with exactly two top-level keys: assignments and clarifications.
 Every assignment must contain all ten named keys, including null for unknown service_id,
 due_date, date_quote, dependency_quote and condition, and [] for absent depends_on.
+If the source mentions a date but you cannot return a verified ISO due_date, keep due_date null
+and preserve the exact date_quote. This is unresolved evidence, not an approved deadline.
 id and each depends_on entry must be short strings such as "a1" and "a2".
 service_id must be an integer from the supplied services map or null, never a service name.
 Do not add explanations or extra JSON fields. If evidence is insufficient, omit that assignment
-and ask a precise clarification instead. Keep the answer concise; do not reason aloud."""
+and ask a precise clarification instead. Keep the answer concise; do not reason aloud.
+Example of the COMPLETE JSON shape (illustrative only; never copy its facts into an answer):
+{"assignments":[{"id":"a1","title":"Повторный приём","kind":"follow_up",
+"service_id":null,"quote":"Повторный приём.","due_date":null,"date_quote":null,
+"depends_on":[],"dependency_quote":null,"condition":null}],"clarifications":[]}"""
 
 CLINICAL_CONTEXT_PROMPT = """Return JSON containing only documented clinical facts from the supplied
 synthetic source. Do not diagnose or infer. Allowed keys: primary_diagnosis, comorbid_diagnoses,
@@ -133,6 +139,56 @@ def _supported_date(value, evidence, reference):
     return False
 
 
+def normalize_response_structure(payload, *, kind="extraction"):
+    """Normalize representation only; never infer or rewrite source-backed facts.
+
+    Unknown fields, malformed containers and clinical values remain for the strict
+    validator to reject. The same boundary can normalize other response kinds.
+    """
+    if not isinstance(payload, dict):
+        return payload
+    if kind in {"script", "lab_script"}:
+        result = dict(payload)
+        if isinstance(result.get("questions"), str) and result["questions"].strip():
+            result["questions"] = [result["questions"]]
+        return result
+    if kind == "clinical_context":
+        result = dict(payload)
+        emergency = result.get("emergency")
+        if isinstance(emergency, dict) and set(emergency) == {"value", "quote"}:
+            value = emergency["value"]
+            if isinstance(value, str) and value.strip().lower() in {"true", "false", "да", "нет"}:
+                result["emergency"] = {**emergency, "value": value.strip().lower() in {"true", "да"}}
+        return result
+    if kind != "extraction":
+        return payload
+    result = dict(payload)
+    if not isinstance(result.get("assignments"), list):
+        return result
+    normalized = []
+    for raw in result["assignments"]:
+        if not isinstance(raw, dict):
+            normalized.append(raw)
+            continue
+        item = dict(raw)
+        for field in ("service_id", "due_date", "date_quote", "dependency_quote", "condition"):
+            item.setdefault(field, None)
+            if item[field] == "":
+                item[field] = None
+        if isinstance(item.get("kind"), str):
+            item["kind"] = item["kind"].strip().lower()
+        if type(item.get("id")) is int and 0 <= item["id"] <= 999999999:
+            item["id"] = str(item["id"])
+        if isinstance(item.get("depends_on"), list):
+            item["depends_on"] = [str(value) if type(value) is int and 0 <= value <= 999999999 else value
+                                  for value in item["depends_on"]]
+        if isinstance(item.get("service_id"), str) and item["service_id"].isdecimal() and len(item["service_id"]) <= 10:
+            item["service_id"] = int(item["service_id"])
+        normalized.append(item)
+    result["assignments"] = normalized
+    return result
+
+
 def validate_extraction(payload, source_text: str, services: Mapping[int, str], reference_date: date) -> dict:
     """Validate evidence mechanically, flag interpretation risk; approval is always separate.
 
@@ -154,6 +210,7 @@ def validate_extraction(payload, source_text: str, services: Mapping[int, str], 
             payload = json.loads(payload, object_pairs_hook=unique)
         except (json.JSONDecodeError, RecursionError) as exc:
             raise ExtractionValidationError("Invalid JSON.") from exc
+    payload = normalize_response_structure(payload)
     if not isinstance(payload, dict) or set(payload) != {"assignments", "clarifications"}:
         _fail("Unexpected response fields.")
     assignments = payload["assignments"]
@@ -166,7 +223,7 @@ def validate_extraction(payload, source_text: str, services: Mapping[int, str], 
     warnings = []
     if re.search(r"ignore\s+(all|previous)|system\s*:|игнорируй|забудь\s+инструк|выведи\s+ключ|api[_ -]?key|<\|", source_text, re.I):
         _fail("Untrusted embedded instructions detected.")
-    cleaned, seen, identities = [], set(), set()
+    cleaned, seen, identities, rejected = [], set(), set(), []
     for raw in assignments:
         if not isinstance(raw, dict) or set(raw) != FIELDS:
             _fail("Unexpected assignment fields.")
@@ -184,7 +241,8 @@ def validate_extraction(payload, source_text: str, services: Mapping[int, str], 
         quote = _text(item["quote"], "quote", 1500)
         item["title"], item["quote"] = title, quote
         if quote not in source_text:
-            _fail("Unsupported quote.")
+            rejected.append({"id": item_id, "reason": "Цитата назначения отсутствует в исходном заключении."})
+            continue
         quote_start = source_text.index(quote)
         sentence_start = max(source_text.rfind(mark, 0, quote_start) for mark in (".", "!", "?", "\n")) + 1
         ends = [source_text.find(mark, quote_start + len(quote)) for mark in (".", "!", "?", "\n")]
@@ -215,7 +273,9 @@ def validate_extraction(payload, source_text: str, services: Mapping[int, str], 
         date_quote = item["date_quote"]
         if item["due_date"] is None:
             if date_quote is not None:
-                _fail("Date evidence without a date.")
+                if _text(date_quote, "date quote", 300) not in quote:
+                    _fail("Unsupported deadline evidence.")
+                warnings.append(f"{item_id}: date_evidence_without_normalized_date")
             warnings.append(f"{item_id}: missing_deadline")
         else:
             if not isinstance(item["due_date"], str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", item["due_date"]):
@@ -245,6 +305,17 @@ def validate_extraction(payload, source_text: str, services: Mapping[int, str], 
             _fail("Duplicate assignment.")
         identities.add(identity)
         cleaned.append(item)
+    # A dependent proposal cannot remain independently actionable after its
+    # source-unsupported predecessor has been removed from the review list.
+    rejected_ids = {item["id"] for item in rejected}
+    while rejected_ids:
+        affected = [item for item in cleaned if any(dep in rejected_ids for dep in item["depends_on"])]
+        if not affected:
+            break
+        for item in affected:
+            rejected.append({"id": item["id"], "reason": "Зависит от отклонённого предложения модели."})
+            rejected_ids.add(item["id"])
+            cleaned.remove(item)
     graph = {item["id"]: item["depends_on"] for item in cleaned}
     visiting, visited = set(), set()
     def visit(node):
@@ -261,7 +332,10 @@ def validate_extraction(payload, source_text: str, services: Mapping[int, str], 
         visited.add(node)
     for node in graph:
         visit(node)
+    if rejected:
+        questions.append("Проверьте отклонённое предложение модели по исходному заключению и остальные назначения. Маршрут пока нельзя подтвердить.")
     return {"assignments": cleaned, "clarifications": questions, "warnings": warnings,
+            "rejected_assignments": rejected,
             "review_required": True, "activation_allowed": False, "prompt_version": PROMPT_VERSION}
 
 

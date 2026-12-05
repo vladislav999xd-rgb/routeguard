@@ -81,6 +81,22 @@ class AIServicesTests(TestCase):
         from core.ai_views import generation_payload
         self.assertEqual(generation_payload(row)["validation_issue"], "Unexpected response fields.")
 
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_unverified_assignment_is_visible_but_cannot_be_confirmed(self, provider):
+        provider.return_value = self.result({"assignments": [{
+            "id": "a1", "title": "Неизвестная услуга", "kind": "examination",
+            "service_id": None, "quote": "Несуществующее назначение.",
+            "due_date": None, "date_quote": None, "depends_on": [],
+            "dependency_quote": None, "condition": None,
+        }], "clarifications": []})
+        row = generate(self.workspace, self.user, "extraction", self.study())
+        self.assertEqual(row.status, "validated")
+        self.assertEqual(row.result["assignments"], [])
+        self.assertEqual(row.result["rejected_assignments"][0]["id"], "a1")
+        with self.assertRaises(DomainError):
+            review(self.workspace, self.user, row.pk, [])
+        self.assertFalse(Route.objects.filter(study=row.study).exists())
+
     @override_settings(AI_PROJECT_TOKEN_BUDGET=1000)
     @patch("core.ai_services.LLMClient.generate_json")
     def test_budget_rejects_before_network(self, provider):
