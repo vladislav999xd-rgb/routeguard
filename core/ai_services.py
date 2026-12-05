@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.db.models import Q
 
 from .ai_assistant import build_provider_context, validate_provider_draft
+from .ai_extraction import ExtractionValidationError
 from .call_assistant import build_call_assistant
 from .exceptions import DomainError
 from .llm_client import LLMClient, LLMConfig, LLMError
@@ -224,7 +225,7 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
     source_hash = hashlib.sha256(raw.encode()).hexdigest()
     if kind == "clinical_context":
         source_hash = hashlib.sha256(obj.conclusion.encode()).hexdigest()
-    prompt_version = "v2"
+    prompt_version = "v4" if kind == "extraction" else "v2"
     base_fingerprint = hashlib.sha256((str(obj.pk if obj else "probe") + kind + raw + model + prompt_version).encode()).hexdigest()
     if retry:
         if not isinstance(request_key, str) or not 8 <= len(request_key) <= 100:
@@ -308,6 +309,9 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
             row.returned_model = error.diagnostic.get("returned_model") or ""
         if kind == "script":
             row.result = {**build_call_assistant(obj), "source": "template", "review_required": False}
+    except ExtractionValidationError as error:
+        row.status, row.error_code = "rejected", "invalid_extraction"
+        row.usage_details = {**row.usage_details, "validation_issue": str(error)[:120]}
     except Exception:
         row.status, row.error_code = "rejected", "provider_or_validation_error"
         if kind == "script":

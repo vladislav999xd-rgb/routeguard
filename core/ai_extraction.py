@@ -21,7 +21,14 @@ Use a supplied catalog service ID or null. quote is an exact source sentence. du
 or null; date_quote is an exact source span supporting the deadline or null. depends_on contains only
 explicit predecessor IDs; dependency_quote must support this relation, otherwise use [] and null.
 condition is an exact source span or null. clarifications is a list of questions. Do not invent dates.
-Every output requires human review and may never activate a route automatically."""
+Every output requires human review and may never activate a route automatically.
+Return one compact JSON object with exactly two top-level keys: assignments and clarifications.
+Every assignment must contain all ten named keys, including null for unknown service_id,
+due_date, date_quote, dependency_quote and condition, and [] for absent depends_on.
+id and each depends_on entry must be short strings such as "a1" and "a2".
+service_id must be an integer from the supplied services map or null, never a service name.
+Do not add explanations or extra JSON fields. If evidence is insufficient, omit that assignment
+and ask a precise clarification instead. Keep the answer concise; do not reason aloud."""
 
 CLINICAL_CONTEXT_PROMPT = """Return JSON containing only documented clinical facts from the supplied
 synthetic source. Do not diagnose or infer. Allowed keys: primary_diagnosis, comorbid_diagnoses,
@@ -164,6 +171,10 @@ def validate_extraction(payload, source_text: str, services: Mapping[int, str], 
         if not isinstance(raw, dict) or set(raw) != FIELDS:
             _fail("Unexpected assignment fields.")
         item = dict(raw)
+        # A model may encode its own opaque list index as an integer. Turning that
+        # index into a string does not change any clinical fact or dependency.
+        if type(item["id"]) is int and 0 <= item["id"] <= 999999999:
+            item["id"] = str(item["id"])
         item_id = _text(item["id"], "assignment ID", 40)
         item["id"] = item_id
         if item_id in seen:
@@ -182,6 +193,9 @@ def validate_extraction(payload, source_text: str, services: Mapping[int, str], 
         if not isinstance(item["kind"], str) or item["kind"] not in KINDS:
             _fail("Invalid assignment kind.")
         service_id = item["service_id"]
+        if isinstance(service_id, str) and service_id.isdecimal() and len(service_id) <= 10:
+            service_id = int(service_id)
+            item["service_id"] = service_id
         if service_id is not None and (type(service_id) is not int or service_id not in services):
             _fail("Service is outside the supplied workspace catalog.")
         if service_id is None:
@@ -215,6 +229,9 @@ def validate_extraction(payload, source_text: str, services: Mapping[int, str], 
             if not _supported_date(deadline, date_quote, reference_date):
                 _fail("Deadline cannot be verified from evidence.")
         deps = item["depends_on"]
+        if isinstance(deps, list):
+            deps = [str(d) if type(d) is int and 0 <= d <= 999999999 else d for d in deps]
+            item["depends_on"] = deps
         if not isinstance(deps, list) or any(not isinstance(d, str) for d in deps) or len(set(deps)) != len(deps):
             _fail("Invalid dependencies.")
         if deps:

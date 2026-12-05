@@ -181,6 +181,14 @@ class LLMClientTests(SimpleTestCase):
         opener.return_value.open.assert_called_once()
 
     @patch("core.llm_client.build_opener")
+    def test_cloudru_accounts_for_reported_completion_above_requested_token_cap(self, opener):
+        opener.return_value.open.return_value = self.response(model=CLOUDRU_OBSERVED_MODEL,
+            usage={"prompt_tokens": 414, "completion_tokens": 2187, "total_tokens": 2601})
+        result = LLMClient(self.cloudru_config(max_output_tokens=1500)).complete_json("JSON", {})
+        self.assertEqual((result.prompt_tokens, result.completion_tokens), (414, 2187))
+        self.assertEqual(result.usage_details["total_tokens"], 2601)
+
+    @patch("core.llm_client.build_opener")
     def test_cloudru_request_model_must_be_on_server_allowlist(self, opener):
         config = self.cloudru_config(allowed_models=(CLOUDRU_MODEL, "Qwen/allowed"))
         opener.return_value.open.return_value = self.response(model="internal-qwen-id")

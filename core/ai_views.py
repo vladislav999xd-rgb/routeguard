@@ -15,6 +15,7 @@ def generation_payload(row):
         "returned_model": row.returned_model,
         "model_identity_warning": ("Соответствие идентификаторов не подтверждено провайдером."
             if row.returned_model and row.returned_model != row.model else None),
+        "validation_issue": row.usage_details.get("validation_issue") if row.error_code == "invalid_extraction" else None,
         "result": row.result, "error_code": row.error_code, "input_tokens": row.input_tokens,
         "output_tokens": row.output_tokens, "estimated_cost": str(row.estimated_cost),
         "duration_ms": row.duration_ms, "created_at": row.created_at, "reviewed_at": row.reviewed_at,

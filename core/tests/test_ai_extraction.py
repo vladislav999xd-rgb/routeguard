@@ -24,6 +24,32 @@ class ExtractionValidationTests(SimpleTestCase):
         self.assertTrue(result["review_required"])
         self.assertFalse(result["activation_allowed"])
 
+    def test_numeric_opaque_ids_are_normalized_without_changing_evidence(self):
+        source = self.source + " Контрольное исследование после консультации."
+        payload = self.payload()
+        payload["assignments"][0]["id"] = 1
+        payload["assignments"].append({"id": 2, "title": "Контрольное исследование", "kind": "examination",
+            "service_id": None, "quote": "Контрольное исследование после консультации.",
+            "due_date": None, "date_quote": None, "depends_on": [1],
+            "dependency_quote": "после консультации", "condition": None})
+        result = validate_extraction(payload, source, {1: "Повторная консультация"}, date(2026, 12, 4))
+        self.assertEqual([item["id"] for item in result["assignments"]], ["1", "2"])
+        self.assertEqual(result["assignments"][1]["depends_on"], ["1"])
+
+    def test_boolean_id_is_not_treated_as_integer_index(self):
+        payload = self.payload()
+        payload["assignments"][0]["id"] = True
+        with self.assertRaisesRegex(ExtractionValidationError, "Invalid assignment ID"):
+            self.validate(payload)
+
+    def test_numeric_catalog_id_string_requires_existing_service(self):
+        payload = self.payload()
+        payload["assignments"][0]["service_id"] = "1"
+        self.assertEqual(self.validate(payload)["assignments"][0]["service_id"], 1)
+        payload["assignments"][0]["service_id"] = "999"
+        with self.assertRaisesRegex(ExtractionValidationError, "outside the supplied workspace catalog"):
+            self.validate(payload)
+
     def test_unknown_service_rejected(self):
         p = self.payload()
         p["assignments"][0]["service_id"] = 2

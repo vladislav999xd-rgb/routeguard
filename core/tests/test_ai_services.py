@@ -69,6 +69,18 @@ class AIServicesTests(TestCase):
         self.assertEqual(budget.reserved_tokens, 0)
         self.assertFalse(Route.objects.filter(study=study).exists())
 
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_invalid_assignment_structure_records_safe_reason_and_actual_usage(self, provider):
+        provider.return_value = self.result({"unexpected": []})
+        row = generate(self.workspace, self.user, "extraction", self.study())
+        self.assertEqual(row.status, "rejected")
+        self.assertEqual(row.error_code, "invalid_extraction")
+        self.assertEqual(row.usage_details["validation_issue"], "Unexpected response fields.")
+        self.assertEqual(row.reservation_status, "settled")
+        self.assertEqual(AIBudget.objects.get(pk="project").used_tokens, 50)
+        from core.ai_views import generation_payload
+        self.assertEqual(generation_payload(row)["validation_issue"], "Unexpected response fields.")
+
     @override_settings(AI_PROJECT_TOKEN_BUDGET=1000)
     @patch("core.ai_services.LLMClient.generate_json")
     def test_budget_rejects_before_network(self, provider):

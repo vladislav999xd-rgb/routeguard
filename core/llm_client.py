@@ -265,7 +265,7 @@ class LLMClient:
                     raise LLMError("invalid_response", diagnostic)
                 prompt, completion = usage.get("prompt_tokens"), usage.get("completion_tokens")
                 if (not isinstance(payload, dict) or type(prompt) is not int or type(completion) is not int
-                        or prompt < 0 or completion < 0 or completion > cfg.max_output_tokens):
+                        or prompt < 0 or completion < 0):
                     raise LLMError("invalid_response", diagnostic)
                 total = usage.get("total_tokens", prompt + completion)
                 extra = usage.get("additional_tokens", 0)
