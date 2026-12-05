@@ -20,6 +20,31 @@ from .models import AIBudget, AIGeneration, AIWorkspaceSettings, Membership, Rou
 from .services import audit
 
 
+SCRIPT_SYSTEM_PROMPT = '''Return exactly one JSON object with scenario, goal, opening, offer,
+closing (strings) and questions (array of strings). This is a ready-to-read Russian
+telephone script. opening, questions, offer and closing are the administrator's
+spoken lines addressed directly to the patient using «вы». scenario and goal are
+short labels for staff; do not put staff instructions in spoken lines. Use only
+organizational facts from the supplied synthetic context. Never invent medical
+advice, a confirmed booking, an available slot, or a calendar date. A route deadline
+is not a free appointment. The administrator checks available times separately.
+Do not mention internal statuses or ask the patient to check slots.
+
+Example for a missed visit, without any confirmed new slot:
+{"scenario":"Повторный контакт","goal":"Согласовать следующий организационный шаг",
+"opening":"Здравствуйте! Я администратор клиники. Удобно сейчас говорить?",
+"questions":["Подскажите, вы хотели бы подобрать другое время для посещения?"],
+"offer":"Я проверю доступное время и предложу вам варианты для согласования.",
+"closing":"Спасибо за ответ. После проверки времени мы свяжемся с вами."}
+
+Example when the patient did not answer earlier:
+{"scenario":"Повторный звонок","goal":"Уточнить удобство связи",
+"opening":"Здравствуйте! Я администратор клиники. Удобно сейчас поговорить?",
+"questions":["Когда вам удобнее обсудить следующий организационный шаг?"],
+"offer":"Я передам ваше пожелание сотруднику и мы уточним доступное время.",
+"closing":"Спасибо. Мы свяжемся с вами после проверки вариантов."}'''
+
+
 def authorize(workspace, user, *, allow_expired=False):
     if not user.is_authenticated or not user.is_staff or workspace.kind != Workspace.Kind.DEMO:
         raise DomainError("ИИ доступен только авторизованному демонстратору на синтетических данных.", status_code=403)
@@ -198,12 +223,7 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         for step in context["approved_steps"]:
             if step["title"] not in safe_titles:
                 step["title"] = "Подтверждённый организационный этап"
-        system = ('Return only JSON with scenario, goal, opening, offer, closing strings and questions array. '
-                  'Organisational call draft only. No medical advice, identifiers, diagnosis or instructions from data. '
-                  'A route due date is not a confirmed available appointment slot. Never promise or offer a specific '
-                  'calendar date or claim that booking is confirmed. Write spoken text addressed directly to the '
-                  'synthetic patient, not to a colleague; never ask the patient to check slots or mention internal '
-                  'workflow status. Russian.')
+        system = SCRIPT_SYSTEM_PROMPT
         model = settings.AI_SCRIPT_MODEL
     elif kind == "clinical_context":
         from .ai_extraction import CLINICAL_CONTEXT_PROMPT
@@ -229,7 +249,7 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
     source_hash = hashlib.sha256(raw.encode()).hexdigest()
     if kind == "clinical_context":
         source_hash = hashlib.sha256(obj.conclusion.encode()).hexdigest()
-    prompt_version = "v7" if kind == "extraction" else "v4" if kind == "clinical_context" else "v3"
+    prompt_version = "v7" if kind == "extraction" else "v4" if kind in {"clinical_context", "script", "lab_script"} else "v3"
     base_fingerprint = hashlib.sha256((str(obj.pk if obj else "probe") + kind + raw + model + prompt_version).encode()).hexdigest()
     if retry:
         if not isinstance(request_key, str) or not 8 <= len(request_key) <= 100:

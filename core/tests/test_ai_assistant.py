@@ -68,3 +68,10 @@ class CoordinatorAiAdapterTests(TestCase):
                        "Проверьте слоты для пациента и сообщите мне."):
             with self.subTest(unsafe=unsafe), self.assertRaises(ScriptValidationError):
                 validate_provider_draft({**safe, "offer": unsafe})
+
+    def test_script_prompt_contains_patient_dialogues_and_no_route_deadline(self):
+        from core.ai_services import SCRIPT_SYSTEM_PROMPT
+        self.assertIn('"opening":"Здравствуйте!', SCRIPT_SYSTEM_PROMPT)
+        self.assertIn('"offer":"Я проверю доступное время', SCRIPT_SYSTEM_PROMPT)
+        self.assertIn('A route deadline', SCRIPT_SYSTEM_PROMPT)
+        self.assertNotIn('2026-12-18', SCRIPT_SYSTEM_PROMPT)

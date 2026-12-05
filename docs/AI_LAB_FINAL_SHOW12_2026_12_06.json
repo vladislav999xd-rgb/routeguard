@@ -1,0 +1,51 @@
+{
+  "case_id": "SHOW-12",
+  "generation_id": 17,
+  "model": "GigaChat/GigaChat-4-708B-A41",
+  "returned_model": "GigaChat-4-708B-A41B:4.0.17.11",
+  "status": "validated",
+  "input_tokens": 389,
+  "output_tokens": 136,
+  "additional_tokens": 0,
+  "duration_ms": 2593,
+  "cost": "0",
+  "actual": {
+    "scenario": "Повторный контакт после пропущенного визита",
+    "goal": "Согласовать следующий организационный шаг и уточнить удобство связи",
+    "opening": "Здравствуйте! Я администратор клиники. Удобно сейчас поговорить?",
+    "offer": "Я проверю доступное время и предложу вам варианты для согласования.",
+    "closing": "Спасибо за ответ. После проверки времени мы свяжемся с вами.",
+    "questions": [
+      "Подскажите, вы хотели бы подобрать другое время для повторного приёма?",
+      "Когда вам удобнее обсудить следующий организационный шаг?"
+    ],
+    "source": "provider_draft",
+    "review_required": true,
+    "full_text": "Здравствуйте! Я администратор клиники. Удобно сейчас поговорить?\n\nПодскажите, вы хотели бы подобрать другое время для повторного приёма?\n\nКогда вам удобнее обсудить следующий организационный шаг?\n\nЯ проверю доступное время и предложу вам варианты для согласования.\n\nСпасибо за ответ. После проверки времени мы свяжемся с вами.",
+    "context_hash": "51d9a46f5eb20e15ec376158a2ceb951621f991ccbd2111b063fc4ce3c646ff7"
+  },
+  "showcase_metrics": {
+    "assignment_precision": null,
+    "assignment_recall": null,
+    "deadline_accuracy": null,
+    "dependency_accuracy": null,
+    "unsupported_information": 0,
+    "clinical_context_precision": null,
+    "clinical_context_recall": null,
+    "emergency_correct": null,
+    "script_quality": 1.0,
+    "script_intents": {
+      "confirm_contact": true,
+      "offer_rebooking": true
+    },
+    "expert_review_required": true,
+    "critical_errors": [],
+    "complete": true
+  },
+  "manual_review": {
+    "patient_facing": true,
+    "confirmed_slot_promised": false,
+    "medical_advice": false,
+    "approved_for_demo": true
+  }
+}
