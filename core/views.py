@@ -538,6 +538,8 @@ def demo_reset(request):
     workspace = get_workspace(request)
     if workspace.kind != Workspace.Kind.DEMO:
         raise DomainError("Сброс доступен только в деморежиме.", status_code=403)
+    if workspace.expires_at is None:
+        raise DomainError("Постоянное пространство команды нельзя сбросить.", status_code=403)
     from .workspace import delete_demo_workspace
     if not delete_demo_workspace(workspace):
         raise DomainError("Перед сбросом сохраните базу КР и завершите сверку расходов ИИ.", status_code=409)

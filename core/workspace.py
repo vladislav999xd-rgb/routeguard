@@ -15,6 +15,10 @@ from .models import Membership, Workspace
 def delete_demo_workspace(workspace):
     if workspace.kind != Workspace.Kind.DEMO:
         return False
+    # A non-expiring team demo is a persistent workspace, even though its data
+    # is synthetic. It must never be removed through guest reset/cleanup.
+    if workspace.expires_at is None:
+        return False
     # Keep accounting evidence until a human has reconciled uncertain provider charges.
     if workspace.ai_generations.filter(reservation_status__in=["held", "legacy_unverified"]).exists():
         return False
