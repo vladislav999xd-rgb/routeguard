@@ -14,7 +14,8 @@ def rule_payload(row):
 
 def document_payload(row, detail=False):
     result = {"id":row.pk, **{key:getattr(row,key) for key in services.DOCUMENT_FIELDS if key != "source_text"},
-        "checksum":row.checksum,"retrieved_at":row.retrieved_at,"expert_verified":row.expert_verified,"verified_by":row.verified_by.username if row.verified_by_id else None}
+        "checksum":row.checksum,"retrieved_at":row.retrieved_at,"full_section":row.full_section,
+        "expert_verified":row.expert_verified,"verified_by":row.verified_by.username if row.verified_by_id else None}
     if detail:
         result.update(source_text=row.source_text,rules=[rule_payload(r) for r in row.rules.filter(workspace=row.workspace)])
     return result
@@ -57,6 +58,23 @@ def _confirmed(request):
 def approve_document(request, document_id):
     _confirmed(request)
     return Response(document_payload(services.approve_document(get_workspace(request),request.user,document_id),True))
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def full_section(request, document_id):
+    row = services.attach_full_section(get_workspace(request), request.user, document_id,
+        request.data.get("section"), request.data.get("source_text"))
+    return Response(document_payload(row, True), status=201)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def activate_document(request, document_id):
+    _confirmed(request)
+    row = services.activate_full_section(get_workspace(request), request.user, document_id,
+        request.data.get("status_reference"))
+    return Response(document_payload(row, True))
 
 
 @api_view(["POST"])

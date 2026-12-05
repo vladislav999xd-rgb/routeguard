@@ -11,6 +11,8 @@ urlpatterns = [
     path("ai/knowledge/documents/<int:document_id>/", knowledge_views.detail),
     path("ai/knowledge/documents/<int:document_id>/rules/", knowledge_views.draft_rule),
     path("ai/knowledge/documents/<int:document_id>/approve/", knowledge_views.approve_document),
+    path("ai/knowledge/documents/<int:document_id>/full-section/", knowledge_views.full_section),
+    path("ai/knowledge/documents/<int:document_id>/activate/", knowledge_views.activate_document),
     path("ai/knowledge/documents/<int:document_id>/deactivate/", knowledge_views.deactivate),
     path("ai/knowledge/rules/<int:rule_id>/approve/", knowledge_views.approve_rule),
     path("ai/", ai_views.overview),

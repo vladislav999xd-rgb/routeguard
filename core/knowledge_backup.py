@@ -22,6 +22,7 @@ from .models import AuditEvent, Membership
 from .terminology_models import MedicalTermMapping
 
 KB_EVENTS = {"guideline_imported", "guideline_verified", "guideline_deactivated",
+             "guideline_full_section_attached", "guideline_activated",
              "clinical_rule_draft", "clinical_rule_verified", "medical_term_draft", "medical_term_verified"}
 TERM_FIELDS = {"kind", "term", "canonical_term", "icd_code", "source_reference"}
 MAX_BACKUP_BYTES = 25_000_000
@@ -45,7 +46,7 @@ def export_payload(workspace):
         if checksum(row.source_text) != row.checksum or not official_url(row.source_url):
             raise DomainError("Источник базы КР не прошёл проверку целостности. Экспорт остановлен.")
         record = {key: getattr(row, key) for key in DOCUMENT_FIELDS}
-        record.update(checksum=row.checksum, retrieved_at=row.retrieved_at.isoformat(),
+        record.update(checksum=row.checksum, retrieved_at=row.retrieved_at.isoformat(), full_section=row.full_section,
                       expert_verified=row.expert_verified, verified_by=_identity(row.verified_by, workspace))
         documents.append(record)
     rules = []
@@ -151,7 +152,9 @@ def restore_payload(workspace, content, *, preserve_approvals=False):
         raise DomainError("Слишком много записей в копии.")
     docs = {}
     for raw in content["documents"]:
-        if not isinstance(raw, dict) or set(raw) != DOCUMENT_FIELDS | {"checksum", "retrieved_at", "expert_verified", "verified_by"}:
+        required_fields = DOCUMENT_FIELDS | {"checksum", "retrieved_at", "expert_verified", "verified_by"}
+        if (not isinstance(raw, dict) or set(raw) not in (required_fields, required_fields | {"full_section"})
+                or type(raw.get("full_section", False)) is not bool):
             raise DomainError("Неверные поля документа.")
         key = (raw["identifier"], raw["version"], raw["section"])
         if key in docs or not official_url(raw["source_url"]) or checksum(raw["source_text"]) != raw["checksum"]:
@@ -160,7 +163,8 @@ def restore_payload(workspace, content, *, preserve_approvals=False):
         retrieved = parse_datetime(raw["retrieved_at"])
         if retrieved is None or retrieved.tzinfo is None:
             raise DomainError("Неверная дата получения документа.")
-        row = GuidelineDocument(workspace=workspace, **{k: raw[k] for k in DOCUMENT_FIELDS}, checksum=raw["checksum"],
+        row = GuidelineDocument(workspace=workspace, **{k: raw[k] for k in DOCUMENT_FIELDS},
+                                full_section=raw.get("full_section", False), checksum=raw["checksum"],
                                 retrieved_at=retrieved, expert_verified=bool(reviewer), verified_by=reviewer)
         row.full_clean()
         row.save()

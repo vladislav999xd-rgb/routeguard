@@ -56,6 +56,41 @@ def extraction_source_hash(study):
     return hashlib.sha256(json.dumps(context, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
+def clinical_rule_vocabulary(workspace, source_text):
+    """Expose relevant reviewed rule fields as questions, never as source facts."""
+    from .clinical_deadlines import validate_rule
+    from .clinical_models import ClinicalDeadlineRule
+
+    codes = set(re.findall(r"(?<![A-Z0-9])([A-Z][0-9]{2}(?:\.[0-9A-Z]{1,4})?)(?![A-Z0-9])", source_text.upper()))
+    allowed = {"primary_diagnosis", "comorbid_diagnoses", "icd_codes", "age_category", "stage",
+               "therapy_changes", "medical_events", "assignment_conditions", "emergency"}
+    dynamic = re.compile(r"(?:event|condition):[\w-]{1,60}\Z")
+    requirements = []
+    if not codes:
+        return requirements
+    rules = ClinicalDeadlineRule.objects.filter(workspace=workspace, expert_verified=True,
+        guideline__current=True, guideline__expert_verified=True).select_related("guideline").order_by("pk")
+    for rule in rules:
+        if not codes.intersection(rule.diagnosis_codes):
+            continue
+        try:
+            validate_rule(rule)
+        except DomainError:
+            continue
+        fields = [(rule.reference_event, "reference_event", None)]
+        fields += [(key, "required_information", None) for key in rule.required_information]
+        fields += [(key, "condition", value) for key, value in rule.conditions.items()]
+        fields += [(key, "exclusion", value) for key, value in rule.exclusions.items()]
+        for field_id, role, expected in fields:
+            if field_id not in allowed and not dynamic.fullmatch(field_id):
+                continue
+            item = {"rule_id": rule.identifier, "field_id": field_id, "role": role}
+            if expected is not None:
+                item["expected_value"] = expected
+            requirements.append(item)
+    return requirements
+
+
 def clinical_routing_clearance(workspace, study, assignment):
     """Require sourced routine evidence before an AI assignment enters a route."""
     from .clinical_deadlines import approved_deadline_for_assignment, checksum, validate_context
@@ -167,9 +202,10 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         model = settings.AI_SCRIPT_MODEL
     elif kind == "clinical_context":
         from .ai_extraction import CLINICAL_CONTEXT_PROMPT
-        from .clinical_models import ClinicalDeadlineRule
-        event_keys = sorted(set(ClinicalDeadlineRule.objects.filter(workspace=workspace, expert_verified=True, guideline__current=True, guideline__expert_verified=True).values_list("reference_event", flat=True)))
-        context = {"source_text": obj.conclusion, "reference_date": obj.study_date.isoformat(), "documented_event_keys": event_keys}
+        requirements = clinical_rule_vocabulary(workspace, obj.conclusion)
+        event_keys = sorted({item["field_id"] for item in requirements if item["role"] == "reference_event"})
+        context = {"source_text": obj.conclusion, "reference_date": obj.study_date.isoformat(),
+                   "documented_event_keys": event_keys, "rule_fact_requirements": requirements}
         system = CLINICAL_CONTEXT_PROMPT
         model = settings.AI_EXTRACTION_MODEL
     else:

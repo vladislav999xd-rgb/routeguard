@@ -1,5 +1,6 @@
 """User-supplied public guideline evidence; no downloads or AI approval."""
 import re
+from urllib.parse import urlparse
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
@@ -137,6 +138,69 @@ def approve_document(workspace, user, document_id):
     row.expert_verified, row.verified_by = True, user
     row.save(update_fields=["expert_verified", "verified_by"])
     audit(workspace, None, "guideline_verified", "Источник клинической рекомендации проверен медицинским экспертом", user.username)
+    return row
+
+
+@transaction.atomic
+def attach_full_section(workspace, user, excerpt_id, section, source_text):
+    """Append a full section under the same official version; preserve the excerpt."""
+    authorize_knowledge(workspace, user)
+    excerpt = GuidelineDocument.objects.select_for_update().filter(workspace=workspace, pk=excerpt_id).first()
+    if excerpt is None:
+        raise DomainError("Исходная выдержка не найдена.", status_code=404)
+    if excerpt.full_section or checksum(excerpt.source_text) != excerpt.checksum or not official_url(excerpt.source_url):
+        raise DomainError("Исходная выдержка не прошла проверку целостности.")
+    section = _text(section, "раздел", 500)
+    source_text = _text(source_text, "полный текст раздела", 1_000_000)
+    if section == excerpt.section or source_text == excerpt.source_text:
+        raise DomainError("Полный раздел должен быть отдельной записью с новым текстом и названием.")
+    row = GuidelineDocument(workspace=workspace, identifier=excerpt.identifier, version=excerpt.version,
+        title=excerpt.title, approval_year=excerpt.approval_year, current=False,
+        icd_codes=excerpt.icd_codes, age_category=excerpt.age_category, source_url=excerpt.source_url,
+        section=section, source_text=source_text, checksum=checksum(source_text), full_section=True,
+        expert_verified=False)
+    try:
+        row.full_clean()
+        row.save()
+    except (ValidationError, IntegrityError):
+        raise DomainError("Раздел не добавлен: проверьте название и уникальность версии/раздела.") from None
+    audit(workspace, None, "guideline_full_section_attached",
+          f"Полный раздел #{row.pk} добавлен к выдержке #{excerpt.pk}; исходная версия {excerpt.identifier}_{excerpt.version} сохранена", user.username)
+    return row
+
+
+@transaction.atomic
+def activate_full_section(workspace, user, document_id, status_reference):
+    """Current status is a separate, auditable medical assertion, never an import flag."""
+    authorize_knowledge(workspace, user, medical=True)
+    row = GuidelineDocument.objects.filter(workspace=workspace, pk=document_id).first()
+    if row is None:
+        raise DomainError("Раздел не найден.", status_code=404)
+    # Lock the entire version family in a stable order before inspecting status.
+    family = list(GuidelineDocument.objects.select_for_update().filter(
+        workspace=workspace, identifier=row.identifier).order_by("pk"))
+    row = next((item for item in family if item.pk == document_id), None)
+    if row is None:
+        raise DomainError("Раздел не найден.", status_code=404)
+    if not row.full_section or not row.expert_verified or not row.verified_by_id:
+        raise DomainError("Сначала добавьте полный раздел и получите отдельное медицинское утверждение.")
+    if not MedicalReviewer.objects.filter(workspace=workspace, user_id=row.verified_by_id,
+            verified=True).exclude(verification_reference="").exists():
+        raise DomainError("Полномочия ранее проверившего специалиста больше не подтверждены.")
+    if checksum(row.source_text) != row.checksum or not official_url(row.source_url):
+        raise DomainError("Источник не прошёл проверку целостности.")
+    status_reference = _text(status_reference, "ссылка на проверку актуальности", 1000)
+    if not official_url(status_reference) or urlparse(status_reference).path.rstrip("/").split("/")[-1] != f"{row.identifier}_{row.version}":
+        raise DomainError("Укажите официальную карточку этой редакции в рубрикаторе.")
+    if any(other.current and other.version != row.version for other in family):
+        raise DomainError("Сначала деактивируйте прежнюю действующую редакцию.", status_code=409)
+    if row.current:
+        return row
+    row.current = True
+    row.save(update_fields=["current"])
+    audit(workspace, None, "guideline_activated",
+          f"Раздел #{row.pk} редакции {row.identifier}_{row.version} признан актуальным после проверки {status_reference}; SHA-256 {row.checksum}",
+          user.username)
     return row
 
 

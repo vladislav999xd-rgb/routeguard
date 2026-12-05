@@ -35,6 +35,11 @@ Use event:visit for an explicitly dated primary visit, event:observation_start f
 dated 'начало наблюдения', and condition:follow_up for an explicit 'условие выполнения'.
 When supplied, documented_event_keys describe rule vocabulary only; use a key only if the
 source explicitly documents that event and date. A requested key is never evidence of a fact.
+rule_fact_requirements list field_id values from relevant reviewed rules. Roles identify
+reference_event, required_information, condition or exclusion. expected_value is a
+rule matching target, never a statement about the patient. Extract a field only when its
+value is explicitly present in source_text and quote is an exact supporting span.
+Do not copy expected_value into output or infer an absent condition or exclusion.
 Never convert absent information into false. emergency requires an explicit emergency statement
 or an explicit statement that no emergency condition is present.
 Each fact must contain exactly value and quote; quote is an exact source span. Omit unknown facts.

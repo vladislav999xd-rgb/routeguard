@@ -16,6 +16,7 @@ class GuidelineDocument(models.Model):
     source_url = models.URLField(max_length=1000)
     section = models.CharField(max_length=500)
     source_text = models.TextField()
+    full_section = models.BooleanField(default=False)
     retrieved_at = models.DateTimeField(default=timezone.now)
     checksum = models.CharField(max_length=64)
     expert_verified = models.BooleanField(default=False)
