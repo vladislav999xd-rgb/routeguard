@@ -55,6 +55,14 @@ class LabTests(SimpleTestCase):
         no_clinical_facts = evaluate_showcase_result(cases["SHOW-10"], {}, "validated")
         self.assertIsNone(no_clinical_facts["clinical_context_precision"])
         self.assertIsNone(no_clinical_facts["clinical_context_recall"])
+        self.assertFalse(no_clinical_facts["complete"])
+        script = {"scenario":"Повторный звонок", "goal":"Уточнить связь", "opening":"Удобно говорить?",
+            "questions":["Когда удобно выбрать время?"], "offer":"Поможем подобрать время записи.",
+            "closing":"Спасибо за разговор."}
+        self.assertTrue(evaluate_showcase_result(cases["SHOW-12"], script)["complete"])
+        internal = {**script, "offer": "Проверьте слоты для пациента и сообщите мне."}
+        self.assertIn("internal_coordination_language",
+            evaluate_showcase_result(cases["SHOW-12"], internal)["critical_errors"])
 
     def test_control_has_no_source_duplicates(self):
         cases = scenarios()

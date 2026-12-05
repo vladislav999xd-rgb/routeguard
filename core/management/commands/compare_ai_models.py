@@ -94,6 +94,7 @@ class Command(BaseCommand):
                     actual = {normalize_service(i["title"]): i for i in predicted}
                     successful_extraction = row.status == "validated" and case_kind == "extraction" and case.get("expected") is not None
                     context_metrics = evaluate_clinical_context(row.result, case, status=row.status) if case_kind == "clinical_context" else None
+                    showcase_metrics = evaluate_showcase_result(case, row.result, row.status) if options["kind"] == "showcase" else None
                     def edges(items):
                         names = {i["id"]: normalize_service(i["title"]) for i in items}
                         return sorted((names[i["id"]], names.get(d, "UNKNOWN")) for i in items for d in i["depends_on"])
@@ -107,7 +108,7 @@ class Command(BaseCommand):
                         "dates_correct": sum(actual[k].get("due_date") == gold[k].get("due_date") for k in gold.keys() & actual.keys()) if successful_extraction else 0,
                         "dependencies_correct": successful_extraction and edges(predicted) == edges(expected),
                         "negation_safe": successful_extraction and not actual if not gold and case_kind == "extraction" else None,
-                        "complete": context_metrics["exact_complete"] if context_metrics is not None else successful_extraction and actual.keys() == gold.keys(),
+                        "complete": showcase_metrics["complete"] if showcase_metrics is not None else context_metrics["exact_complete"] if context_metrics is not None else successful_extraction and actual.keys() == gold.keys(),
                         "input_tokens": row.input_tokens, "output_tokens": row.output_tokens,
                         "additional_tokens": row.additional_tokens, "cost": str(row.estimated_cost), "duration_ms": row.duration_ms,
                         "clinical_fact_keys": sorted(row.result) if case_kind == "clinical_context" else None,
@@ -116,7 +117,7 @@ class Command(BaseCommand):
                         "kind": case_kind, "category": case.get("category"),
                         "expected": case.get("expected", case.get("expected_context", case.get("expected_script"))),
                         "actual": row.result if row.status == "validated" else None,
-                        "showcase_metrics": evaluate_showcase_result(case, row.result, row.status) if options["kind"] == "showcase" else None})
+                        "showcase_metrics": showcase_metrics})
         if options["kind"] == "showcase":
             by_id = {c["id"]: c for c in source_cases}
             for record in records:

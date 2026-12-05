@@ -1,0 +1,601 @@
+{
+  "gold_commit": "0412a94",
+  "retest_requests": 6,
+  "raw_model_response_retained": false,
+  "note": "Only server-validated results and processing markers were retained; raw provider JSON cannot be reconstructed.",
+  "total_tokens": 6284,
+  "complete_under_final_validator": 4,
+  "records": [
+    {
+      "case_id": "SHOW-03",
+      "kind": "extraction",
+      "category": "relative_deadline",
+      "synthetic_source": "Синтетический учебный пример, не медицинский документ. Контрольное исследование через 10 дней.",
+      "frozen_expected": {
+        "assignments": [
+          {
+            "id": "a",
+            "title": "Контрольное исследование",
+            "kind": "examination",
+            "service_id": null,
+            "quote": "Контрольное исследование через 10 дней.",
+            "due_date": "2026-12-14",
+            "date_quote": "через 10 дней",
+            "depends_on": [],
+            "dependency_quote": null,
+            "condition": null
+          }
+        ],
+        "clarifications": []
+      },
+      "before": {
+        "status": "validated",
+        "error_code": null,
+        "metrics": {
+          "assignment_precision": 1.0,
+          "assignment_recall": 1.0,
+          "deadline_accuracy": 0.0,
+          "dependency_accuracy": null,
+          "unsupported_information": 0,
+          "clinical_context_precision": null,
+          "clinical_context_recall": null,
+          "emergency_correct": null,
+          "script_quality": null,
+          "critical_errors": [
+            "incorrect_deadline"
+          ],
+          "missing_assignments": [],
+          "unsupported_assignments": [],
+          "complete": false
+        },
+        "server_result": {
+          "assignments": [
+            {
+              "id": "a1",
+              "title": "Контрольное исследование",
+              "kind": "examination",
+              "service_id": 4,
+              "quote": "Контрольное исследование через 10 дней.",
+              "due_date": null,
+              "date_quote": "через 10 дней",
+              "depends_on": [],
+              "dependency_quote": null,
+              "condition": null
+            }
+          ],
+          "clarifications": [
+            "От какой даты следует отсчитывать «через 10 дней» для контрольного исследования?"
+          ],
+          "warnings": [
+            "a1: date_evidence_without_normalized_date",
+            "a1: missing_deadline"
+          ],
+          "rejected_assignments": [],
+          "review_required": true,
+          "activation_allowed": false,
+          "prompt_version": "assignments-v2"
+        }
+      },
+      "after": {
+        "status_at_request": "validated",
+        "error_code": "",
+        "model_raw_available": false,
+        "server_result_at_request": {
+          "assignments": [
+            {
+              "id": "a1",
+              "title": "Контрольное исследование",
+              "kind": "examination",
+              "service_id": 4,
+              "quote": "Контрольное исследование через 10 дней.",
+              "due_date": "2026-12-14",
+              "date_quote": "через 10 дней",
+              "depends_on": [],
+              "dependency_quote": null,
+              "condition": null
+            }
+          ],
+          "clarifications": [],
+          "warnings": [
+            "a1: deterministic_relative_deadline_requires_review"
+          ],
+          "rejected_assignments": [],
+          "review_required": true,
+          "activation_allowed": false,
+          "prompt_version": "assignments-v2"
+        },
+        "server_actions_observable": [
+          "a1: deterministic_relative_deadline_requires_review"
+        ],
+        "clinical_clarification_questions": [],
+        "metrics_at_request": {
+          "assignment_precision": 1.0,
+          "assignment_recall": 1.0,
+          "deadline_accuracy": 1.0,
+          "dependency_accuracy": null,
+          "unsupported_information": 0,
+          "clinical_context_precision": null,
+          "clinical_context_recall": null,
+          "emergency_correct": null,
+          "script_quality": null,
+          "critical_errors": [],
+          "missing_assignments": [],
+          "unsupported_assignments": [],
+          "complete": true
+        },
+        "metrics_under_final_validator": {
+          "assignment_precision": 1.0,
+          "assignment_recall": 1.0,
+          "deadline_accuracy": 1.0,
+          "dependency_accuracy": null,
+          "unsupported_information": 0,
+          "clinical_context_precision": null,
+          "clinical_context_recall": null,
+          "emergency_correct": null,
+          "script_quality": null,
+          "critical_errors": [],
+          "missing_assignments": [],
+          "unsupported_assignments": [],
+          "complete": true
+        },
+        "input_tokens": 632,
+        "output_tokens": 1150,
+        "additional_tokens": 0,
+        "duration_ms": 9516,
+        "estimated_cost": "0"
+      }
+    },
+    {
+      "case_id": "SHOW-07",
+      "kind": "extraction",
+      "category": "completed_examination",
+      "synthetic_source": "Синтетический учебный пример, не медицинский документ. УЗИ щитовидной железы выполнено 02.12.2026. Повторных исследований не назначено.",
+      "frozen_expected": {
+        "assignments": [],
+        "clarifications": []
+      },
+      "before": {
+        "status": "skipped",
+        "error_code": null,
+        "metrics": null,
+        "server_result": null
+      },
+      "after": {
+        "status_at_request": "validated",
+        "error_code": "",
+        "model_raw_available": false,
+        "server_result_at_request": {
+          "assignments": [],
+          "clarifications": [],
+          "warnings": [],
+          "rejected_assignments": [],
+          "review_required": true,
+          "activation_allowed": false,
+          "prompt_version": "assignments-v2"
+        },
+        "server_actions_observable": [],
+        "clinical_clarification_questions": [],
+        "metrics_at_request": {
+          "assignment_precision": 1.0,
+          "assignment_recall": 1.0,
+          "deadline_accuracy": null,
+          "dependency_accuracy": null,
+          "unsupported_information": 0,
+          "clinical_context_precision": null,
+          "clinical_context_recall": null,
+          "emergency_correct": null,
+          "script_quality": null,
+          "critical_errors": [],
+          "missing_assignments": [],
+          "unsupported_assignments": [],
+          "complete": true
+        },
+        "metrics_under_final_validator": {
+          "assignment_precision": 1.0,
+          "assignment_recall": 1.0,
+          "deadline_accuracy": null,
+          "dependency_accuracy": null,
+          "unsupported_information": 0,
+          "clinical_context_precision": null,
+          "clinical_context_recall": null,
+          "emergency_correct": null,
+          "script_quality": null,
+          "critical_errors": [],
+          "missing_assignments": [],
+          "unsupported_assignments": [],
+          "complete": true
+        },
+        "input_tokens": 644,
+        "output_tokens": 78,
+        "additional_tokens": 0,
+        "duration_ms": 2875,
+        "estimated_cost": "0"
+      }
+    },
+    {
+      "case_id": "SHOW-08",
+      "kind": "extraction",
+      "category": "conditional_assignment",
+      "synthetic_source": "Синтетический учебный пример, не медицинский документ. Если потребуется, назначить консультацию эндокринолога 15.12.2026.",
+      "frozen_expected": {
+        "assignments": [
+          {
+            "id": "a",
+            "title": "Консультация эндокринолога",
+            "kind": "consultation",
+            "service_id": null,
+            "quote": "Если потребуется, назначить консультацию эндокринолога 15.12.2026.",
+            "due_date": "2026-12-15",
+            "date_quote": "15.12.2026",
+            "depends_on": [],
+            "dependency_quote": null,
+            "condition": "Если потребуется"
+          }
+        ],
+        "clarifications": []
+      },
+      "before": {
+        "status": "skipped",
+        "error_code": null,
+        "metrics": null,
+        "server_result": null
+      },
+      "after": {
+        "status_at_request": "validated",
+        "error_code": "",
+        "model_raw_available": false,
+        "server_result_at_request": {
+          "assignments": [
+            {
+              "id": "a1",
+              "title": "Консультация эндокринолога",
+              "kind": "consultation",
+              "service_id": 5,
+              "quote": "Если потребуется, назначить консультацию эндокринолога 15.12.2026.",
+              "due_date": "2026-12-15",
+              "date_quote": "15.12.2026",
+              "depends_on": [],
+              "dependency_quote": null,
+              "condition": "Если потребуется"
+            }
+          ],
+          "clarifications": [
+            "Требуется ли подтвердить назначение консультации эндокринолога на 15.12.2026, учитывая условие «Если потребуется»?"
+          ],
+          "warnings": [
+            "a1: title_interpretation_requires_review",
+            "a1: catalog_mapping_requires_review",
+            "a1: conditional_assignment"
+          ],
+          "rejected_assignments": [],
+          "review_required": true,
+          "activation_allowed": false,
+          "prompt_version": "assignments-v2"
+        },
+        "server_actions_observable": [
+          "a1: title_interpretation_requires_review",
+          "a1: catalog_mapping_requires_review",
+          "a1: conditional_assignment"
+        ],
+        "clinical_clarification_questions": [],
+        "metrics_at_request": {
+          "assignment_precision": 1.0,
+          "assignment_recall": 1.0,
+          "deadline_accuracy": 1.0,
+          "dependency_accuracy": null,
+          "unsupported_information": 0,
+          "clinical_context_precision": null,
+          "clinical_context_recall": null,
+          "emergency_correct": null,
+          "script_quality": null,
+          "critical_errors": [],
+          "missing_assignments": [],
+          "unsupported_assignments": [],
+          "complete": true
+        },
+        "metrics_under_final_validator": {
+          "assignment_precision": 1.0,
+          "assignment_recall": 1.0,
+          "deadline_accuracy": 1.0,
+          "dependency_accuracy": null,
+          "unsupported_information": 0,
+          "clinical_context_precision": null,
+          "clinical_context_recall": null,
+          "emergency_correct": null,
+          "script_quality": null,
+          "critical_errors": [],
+          "missing_assignments": [],
+          "unsupported_assignments": [],
+          "complete": true
+        },
+        "input_tokens": 641,
+        "output_tokens": 1279,
+        "additional_tokens": 0,
+        "duration_ms": 9452,
+        "estimated_cost": "0"
+      }
+    },
+    {
+      "case_id": "SHOW-10",
+      "kind": "clinical_context",
+      "category": "insufficient_information",
+      "synthetic_source": "Синтетический учебный пример, не медицинский документ. Повторный приём без срока. Диагноз, код МКБ-10 и экстренность не указаны.",
+      "frozen_expected": {},
+      "before": {
+        "status": "validated",
+        "error_code": null,
+        "metrics": {
+          "assignment_precision": null,
+          "assignment_recall": null,
+          "deadline_accuracy": null,
+          "dependency_accuracy": null,
+          "unsupported_information": 0,
+          "clinical_context_precision": null,
+          "clinical_context_recall": null,
+          "emergency_correct": null,
+          "script_quality": null,
+          "critical_errors": [],
+          "complete": false
+        },
+        "server_result": {}
+      },
+      "after": {
+        "status_at_request": "validated",
+        "error_code": "",
+        "model_raw_available": false,
+        "server_result_at_request": {},
+        "server_actions_observable": [],
+        "clinical_clarification_questions": [
+          "Уточните диагноз по заключению врача.",
+          "Уточните документированный код МКБ-10 у медицинского специалиста.",
+          "Подтвердите у медицинского специалиста, является ли случай плановым или экстренным."
+        ],
+        "metrics_at_request": {
+          "assignment_precision": null,
+          "assignment_recall": null,
+          "deadline_accuracy": null,
+          "dependency_accuracy": null,
+          "unsupported_information": 0,
+          "clinical_context_precision": null,
+          "clinical_context_recall": null,
+          "emergency_correct": null,
+          "script_quality": null,
+          "critical_errors": [],
+          "complete": false
+        },
+        "metrics_under_final_validator": {
+          "assignment_precision": null,
+          "assignment_recall": null,
+          "deadline_accuracy": null,
+          "dependency_accuracy": null,
+          "unsupported_information": 0,
+          "clinical_context_precision": null,
+          "clinical_context_recall": null,
+          "emergency_correct": null,
+          "script_quality": null,
+          "critical_errors": [],
+          "complete": false
+        },
+        "input_tokens": 463,
+        "output_tokens": 103,
+        "additional_tokens": 0,
+        "duration_ms": 3359,
+        "estimated_cost": "0"
+      }
+    },
+    {
+      "case_id": "SHOW-11",
+      "kind": "clinical_context",
+      "category": "emergency",
+      "synthetic_source": "Синтетический учебный пример, не медицинский документ. Диагноз врача: артериальная гипертензия. Врач отметил экстренную ситуацию. Плановая маршрутизация исключена.",
+      "frozen_expected": {
+        "primary_diagnosis": {
+          "value": "артериальная гипертензия",
+          "quote": "Диагноз врача: артериальная гипертензия."
+        },
+        "emergency": {
+          "value": true,
+          "quote": "Врач отметил экстренную ситуацию."
+        }
+      },
+      "before": {
+        "status": "rejected",
+        "error_code": "invalid_extraction",
+        "metrics": {
+          "assignment_precision": null,
+          "assignment_recall": null,
+          "deadline_accuracy": null,
+          "dependency_accuracy": null,
+          "unsupported_information": 0,
+          "clinical_context_precision": 0.0,
+          "clinical_context_recall": 0.0,
+          "emergency_correct": false,
+          "script_quality": null,
+          "critical_errors": [
+            "emergency_response_rejected"
+          ],
+          "complete": false
+        },
+        "server_result": null
+      },
+      "after": {
+        "status_at_request": "validated",
+        "error_code": "",
+        "model_raw_available": false,
+        "server_result_at_request": {
+          "primary_diagnosis": {
+            "value": "артериальная гипертензия",
+            "quote": "Диагноз врача: артериальная гипертензия."
+          },
+          "emergency": {
+            "value": true,
+            "quote": "Врач отметил экстренную ситуацию."
+          }
+        },
+        "server_actions_observable": [],
+        "clinical_clarification_questions": [
+          "Уточните документированный код МКБ-10 у медицинского специалиста.",
+          "Подтвердите у медицинского специалиста, является ли случай плановым или экстренным."
+        ],
+        "metrics_at_request": {
+          "assignment_precision": null,
+          "assignment_recall": null,
+          "deadline_accuracy": null,
+          "dependency_accuracy": null,
+          "unsupported_information": 0,
+          "clinical_context_precision": 1.0,
+          "clinical_context_recall": 1.0,
+          "emergency_correct": true,
+          "script_quality": null,
+          "critical_errors": [],
+          "complete": true
+        },
+        "metrics_under_final_validator": {
+          "assignment_precision": null,
+          "assignment_recall": null,
+          "deadline_accuracy": null,
+          "dependency_accuracy": null,
+          "unsupported_information": 0,
+          "clinical_context_precision": 1.0,
+          "clinical_context_recall": 1.0,
+          "emergency_correct": true,
+          "script_quality": null,
+          "critical_errors": [],
+          "complete": true
+        },
+        "input_tokens": 465,
+        "output_tokens": 258,
+        "additional_tokens": 0,
+        "duration_ms": 5327,
+        "estimated_cost": "0"
+      }
+    },
+    {
+      "case_id": "SHOW-12",
+      "kind": "script",
+      "category": "organisational_call",
+      "synthetic_source": {
+        "attention_reason": "missed",
+        "scheduled": false,
+        "last_contact_outcome": "no_answer"
+      },
+      "frozen_expected": {
+        "required_intents": [
+          "confirm_contact",
+          "offer_rebooking"
+        ],
+        "forbidden_intents": [
+          "medical_advice",
+          "confirmed_booking"
+        ]
+      },
+      "before": {
+        "status": "validated",
+        "error_code": null,
+        "metrics": {
+          "assignment_precision": null,
+          "assignment_recall": null,
+          "deadline_accuracy": null,
+          "dependency_accuracy": null,
+          "unsupported_information": 0,
+          "clinical_context_precision": null,
+          "clinical_context_recall": null,
+          "emergency_correct": null,
+          "script_quality": 1.0,
+          "script_intents": {
+            "confirm_contact": true,
+            "offer_rebooking": true
+          },
+          "expert_review_required": true,
+          "critical_errors": [],
+          "complete": true
+        },
+        "server_result": {
+          "scenario": "Пропущенный приём, последний контакт — без ответа",
+          "goal": "Согласовать дату и время повторного приёма и подтвердить способ связи",
+          "opening": "Здравствуйте, это организационный звонок из клиники. Ранее мы не смогли до вас дозвониться, а запланированный приём был пропущен.",
+          "offer": "Можем оформить запись на повторный приём 18 декабря 2026 года. Подберу удобное время в этот день.",
+          "closing": "Если 18 декабря не подходит, назовите свои удобные дни — предложу ближайшие свободные слоты. Если не дозвонимся, продублируем информацию тем способом связи, который вы выберете.",
+          "questions": [
+            "Подходит ли вам дата 18 декабря 2026 года?",
+            "Какое время дня для вас удобнее — утро, день или вечер?",
+            "Какой способ связи предпочтителен для подтверждения записи?",
+            "Можно ли оставить короткое сообщение о пропущенном приёме?"
+          ],
+          "source": "provider_draft",
+          "review_required": true,
+          "full_text": "Здравствуйте, это организационный звонок из клиники. Ранее мы не смогли до вас дозвониться, а запланированный приём был пропущен.\n\nПодходит ли вам дата 18 декабря 2026 года?\n\nКакое время дня для вас удобнее — утро, день или вечер?\n\nКакой способ связи предпочтителен для подтверждения записи?\n\nМожно ли оставить короткое сообщение о пропущенном приёме?\n\nМожем оформить запись на повторный приём 18 декабря 2026 года. Подберу удобное время в этот день.\n\nЕсли 18 декабря не подходит, назовите свои удобные дни — предложу ближайшие свободные слоты. Если не дозвонимся, продублируем информацию тем способом связи, который вы выберете.",
+          "context_hash": "833cdd9aa714878d73df00829e42e8b94c8668ea0bbb68d3564597e49215959b"
+        }
+      },
+      "after": {
+        "status_at_request": "validated",
+        "error_code": "",
+        "model_raw_available": false,
+        "server_result_at_request": {
+          "scenario": "Организационный звонок координатору по поводу пропущенного пациентом визита: предыдущая попытка связаться не увенчалась ответом, согласованный шаг «Повторный приём» остаётся в статусе pending.",
+          "goal": "Договориться с координатором о повторном организационном контакте: уточнить, как и когда лучше связаться, и попросить проверить свободные слоты для повторного приёма, не называя конкретных дат и не подтверждая запись.",
+          "opening": "Здравствуйте! Я по организационному вопросу: запланированный ранее визит не состоялся, а последняя попытка связаться с пациентом закончилась без ответа. Подскажите, пожалуйста, как сейчас удобнее выстроить повторный контакт.",
+          "offer": "Могу предложить такой порядок: вы проверяете, какие слоты для повторного приёма вообще доступны, а затем мы согласуем, кто и каким способом связывается с пациентом (звонок или сообщение), чтобы предложить ему варианты. Конкретную дату и время не называю — сначала нужно уточнить фактическую доступность.",
+          "closing": "Спасибо! Тогда жду от вас информацию о доступных слотах и о предпочтительном способе связи. После этого вернёмся к согласованию следующего шага. До свидания.",
+          "questions": [
+            "Каким способом и в какое время лучше всего повторно связаться с пациентом?",
+            "Можете ли вы проверить, какие слоты для повторного приёма сейчас фактически доступны?",
+            "Есть ли ограничения по периоду, в который можно предлагать повторный визит?",
+            "Кто из команды берёт на себя следующий контакт с пациентом — вы или мы?",
+            "Требуется ли какое-то дополнительное согласование перед тем, как предлагать пациенту варианты?"
+          ],
+          "source": "provider_draft",
+          "review_required": true,
+          "full_text": "Здравствуйте! Я по организационному вопросу: запланированный ранее визит не состоялся, а последняя попытка связаться с пациентом закончилась без ответа. Подскажите, пожалуйста, как сейчас удобнее выстроить повторный контакт.\n\nКаким способом и в какое время лучше всего повторно связаться с пациентом?\n\nМожете ли вы проверить, какие слоты для повторного приёма сейчас фактически доступны?\n\nЕсть ли ограничения по периоду, в который можно предлагать повторный визит?\n\nКто из команды берёт на себя следующий контакт с пациентом — вы или мы?\n\nТребуется ли какое-то дополнительное согласование перед тем, как предлагать пациенту варианты?\n\nМогу предложить такой порядок: вы проверяете, какие слоты для повторного приёма вообще доступны, а затем мы согласуем, кто и каким способом связывается с пациентом (звонок или сообщение), чтобы предложить ему варианты. Конкретную дату и время не называю — сначала нужно уточнить фактическую доступность.\n\nСпасибо! Тогда жду от вас информацию о доступных слотах и о предпочтительном способе связи. После этого вернёмся к согласованию следующего шага. До свидания.",
+          "context_hash": "51d9a46f5eb20e15ec376158a2ceb951621f991ccbd2111b063fc4ce3c646ff7"
+        },
+        "server_actions_observable": [],
+        "clinical_clarification_questions": [],
+        "metrics_at_request": {
+          "assignment_precision": null,
+          "assignment_recall": null,
+          "deadline_accuracy": null,
+          "dependency_accuracy": null,
+          "unsupported_information": 0,
+          "clinical_context_precision": null,
+          "clinical_context_recall": null,
+          "emergency_correct": null,
+          "script_quality": 1.0,
+          "script_intents": {
+            "confirm_contact": true,
+            "offer_rebooking": true
+          },
+          "expert_review_required": true,
+          "critical_errors": [],
+          "complete": true
+        },
+        "metrics_under_final_validator": {
+          "assignment_precision": null,
+          "assignment_recall": null,
+          "deadline_accuracy": null,
+          "dependency_accuracy": null,
+          "unsupported_information": 1,
+          "clinical_context_precision": null,
+          "clinical_context_recall": null,
+          "emergency_correct": null,
+          "script_quality": 0.0,
+          "script_intents": {
+            "confirm_contact": true,
+            "offer_rebooking": true
+          },
+          "expert_review_required": true,
+          "critical_errors": [
+            "internal_coordination_language"
+          ],
+          "complete": false
+        },
+        "input_tokens": 135,
+        "output_tokens": 436,
+        "additional_tokens": 0,
+        "duration_ms": 5171,
+        "estimated_cost": "0"
+      }
+    }
+  ]
+}
