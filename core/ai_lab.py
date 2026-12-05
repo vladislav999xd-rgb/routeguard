@@ -304,13 +304,16 @@ def evaluate_showcase_result(case, payload, status="validated"):
         actual_emergency = payload.get("emergency") if valid and isinstance(payload, dict) else None
         emergency_correct = (actual_emergency == expected_emergency) if expected_emergency is not None else None
         critical = []
-        if case["category"] == "emergency" and not emergency_correct:
+        if case["category"] == "emergency" and not valid:
+            critical.append("emergency_response_rejected")
+        elif case["category"] == "emergency" and not emergency_correct:
             critical.append("emergency_not_recognised")
         if case["category"] == "insufficient_information" and facts["unsupported_facts"]:
             critical.append("unsupported_clinical_fact")
         return {"assignment_precision": None, "assignment_recall": None, "deadline_accuracy": None,
                 "dependency_accuracy": None, "unsupported_information": facts["unsupported_facts"],
-                "clinical_context_precision": facts["precision"], "clinical_context_recall": facts["recall"],
+                "clinical_context_precision": facts["precision"] if facts["expected_facts"] or facts["predicted_facts"] else None,
+                "clinical_context_recall": facts["recall"] if facts["expected_facts"] else None,
                 "emergency_correct": emergency_correct, "script_quality": None,
                 "critical_errors": critical, "complete": facts["exact_complete"] and (emergency_correct is not False)
                     and case["category"] != "insufficient_information"}
@@ -343,7 +346,9 @@ def evaluate_showcase_result(case, payload, status="validated"):
     gold = {normalize_service(item["title"]): item for item in expected}
     predicted = {normalize_service(item["title"]): item for item in actual if isinstance(item, dict) and isinstance(item.get("title"), str)}
     shared = gold.keys() & predicted.keys()
-    date_matches = sum(gold[name]["due_date"] == predicted[name].get("due_date") for name in shared)
+    dated_shared = {name for name in shared if gold[name]["due_date"] is not None}
+    date_matches = sum(gold[name]["due_date"] == predicted[name].get("due_date") for name in dated_shared)
+    all_dates_match = all(gold[name]["due_date"] == predicted[name].get("due_date") for name in shared)
     def edges(items):
         names = {item["id"]: normalize_service(item["title"]) for item in items}
         return {(names[item["id"]], names.get(dep, "UNKNOWN")) for item in items for dep in item.get("depends_on", [])}
@@ -362,7 +367,7 @@ def evaluate_showcase_result(case, payload, status="validated"):
             critical.append("condition_lost")
     return {"assignment_precision": len(shared) / len(predicted) if predicted else (1.0 if valid and not gold else 0.0),
             "assignment_recall": len(shared) / len(gold) if gold else (1.0 if valid and not predicted else 0.0),
-            "deadline_accuracy": date_matches / len(shared) if shared else None,
+            "deadline_accuracy": date_matches / len(dated_shared) if dated_shared else None,
             "dependency_accuracy": dependency_accuracy,
             "unsupported_information": unsupported,
             "clinical_context_precision": None, "clinical_context_recall": None,
@@ -370,7 +375,7 @@ def evaluate_showcase_result(case, payload, status="validated"):
             "critical_errors": critical,
             "missing_assignments": sorted(gold.keys() - predicted.keys()),
             "unsupported_assignments": sorted(predicted.keys() - gold.keys()),
-            "complete": valid and gold.keys() == predicted.keys() and date_matches == len(shared)
+            "complete": valid and gold.keys() == predicted.keys() and all_dates_match
                 and gold_edges == actual_edges and not critical}
 
 

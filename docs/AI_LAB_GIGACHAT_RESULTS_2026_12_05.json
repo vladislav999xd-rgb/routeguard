@@ -1,0 +1,766 @@
+{
+  "benchmark": "GigaChat synthetic showcase 2026-12-05",
+  "gold_commit": "0412a94",
+  "summary": {
+    "attempted": 10,
+    "skipped": 2,
+    "validated": 9,
+    "rejected": 1,
+    "complete": 7,
+    "used_tokens": 13834,
+    "reserved_tokens": 0,
+    "total_duration_ms": 86807,
+    "assignment_precision": 1.0,
+    "assignment_recall": 1.0,
+    "deadline_accuracy": 0.75,
+    "dependency_accuracy": 1.0,
+    "clinical_context_precision": 0.5,
+    "clinical_context_recall": 0.5,
+    "emergency_correct": 0.0,
+    "script_quality": 1.0,
+    "unsupported_information": 0,
+    "critical_errors": [
+      {
+        "case_id": "SHOW-03",
+        "errors": [
+          "incorrect_deadline"
+        ]
+      },
+      {
+        "case_id": "SHOW-11",
+        "errors": [
+          "emergency_response_rejected"
+        ]
+      }
+    ]
+  },
+  "records": [
+    {
+      "case_id": "SHOW-01",
+      "kind": "extraction",
+      "category": "exact_date",
+      "status": "validated",
+      "error_code": null,
+      "validation_issue": null,
+      "source": "Синтетический учебный пример, не медицинский документ. Повторный приём 12.12.2026.",
+      "expected": {
+        "assignments": [
+          {
+            "id": "a",
+            "title": "Повторный приём",
+            "kind": "consultation",
+            "service_id": null,
+            "quote": "Повторный приём 12.12.2026.",
+            "due_date": "2026-12-12",
+            "date_quote": "12.12.2026",
+            "depends_on": [],
+            "dependency_quote": null,
+            "condition": null
+          }
+        ],
+        "clarifications": []
+      },
+      "actual": {
+        "assignments": [
+          {
+            "id": "a1",
+            "title": "Повторный приём",
+            "kind": "follow_up",
+            "service_id": 3,
+            "quote": "Повторный приём 12.12.2026.",
+            "due_date": "2026-12-12",
+            "date_quote": "12.12.2026",
+            "depends_on": [],
+            "dependency_quote": null,
+            "condition": null
+          }
+        ],
+        "clarifications": [],
+        "warnings": [],
+        "rejected_assignments": [],
+        "review_required": true,
+        "activation_allowed": false,
+        "prompt_version": "assignments-v2"
+      },
+      "metrics": {
+        "assignment_precision": 1.0,
+        "assignment_recall": 1.0,
+        "deadline_accuracy": 1.0,
+        "dependency_accuracy": null,
+        "unsupported_information": 0,
+        "clinical_context_precision": null,
+        "clinical_context_recall": null,
+        "emergency_correct": null,
+        "script_quality": null,
+        "critical_errors": [],
+        "missing_assignments": [],
+        "unsupported_assignments": [],
+        "complete": true
+      },
+      "input_tokens": 561,
+      "output_tokens": 1377,
+      "additional_tokens": 0,
+      "duration_ms": 11139,
+      "estimated_cost": "0.000000",
+      "reservation_status": "settled",
+      "requested_model": "GigaChat/GigaChat-4-708B-A41",
+      "returned_model": "GigaChat-4-708B-A41B:4.0.17.11"
+    },
+    {
+      "case_id": "SHOW-02",
+      "kind": "extraction",
+      "category": "multiple_assignments",
+      "status": "validated",
+      "error_code": null,
+      "validation_issue": null,
+      "source": "Синтетический учебный пример, не медицинский документ. Консультация эндокринолога 10.12.2026. Общий анализ крови 08.12.2026.",
+      "expected": {
+        "assignments": [
+          {
+            "id": "a",
+            "title": "Консультация эндокринолога",
+            "kind": "consultation",
+            "service_id": null,
+            "quote": "Консультация эндокринолога 10.12.2026.",
+            "due_date": "2026-12-10",
+            "date_quote": "10.12.2026",
+            "depends_on": [],
+            "dependency_quote": null,
+            "condition": null
+          },
+          {
+            "id": "b",
+            "title": "Общий анализ крови",
+            "kind": "laboratory",
+            "service_id": null,
+            "quote": "Общий анализ крови 08.12.2026.",
+            "due_date": "2026-12-08",
+            "date_quote": "08.12.2026",
+            "depends_on": [],
+            "dependency_quote": null,
+            "condition": null
+          }
+        ],
+        "clarifications": []
+      },
+      "actual": {
+        "assignments": [
+          {
+            "id": "a1",
+            "title": "Консультация эндокринолога",
+            "kind": "consultation",
+            "service_id": 5,
+            "quote": "Консультация эндокринолога 10.12.2026.",
+            "due_date": "2026-12-10",
+            "date_quote": "10.12.2026",
+            "depends_on": [],
+            "dependency_quote": null,
+            "condition": null
+          },
+          {
+            "id": "a2",
+            "title": "Общий анализ крови",
+            "kind": "laboratory",
+            "service_id": 6,
+            "quote": "Общий анализ крови 08.12.2026.",
+            "due_date": "2026-12-08",
+            "date_quote": "08.12.2026",
+            "depends_on": [],
+            "dependency_quote": null,
+            "condition": null
+          }
+        ],
+        "clarifications": [],
+        "warnings": [],
+        "rejected_assignments": [],
+        "review_required": true,
+        "activation_allowed": false,
+        "prompt_version": "assignments-v2"
+      },
+      "metrics": {
+        "assignment_precision": 1.0,
+        "assignment_recall": 1.0,
+        "deadline_accuracy": 1.0,
+        "dependency_accuracy": null,
+        "unsupported_information": 0,
+        "clinical_context_precision": null,
+        "clinical_context_recall": null,
+        "emergency_correct": null,
+        "script_quality": null,
+        "critical_errors": [],
+        "missing_assignments": [],
+        "unsupported_assignments": [],
+        "complete": true
+      },
+      "input_tokens": 597,
+      "output_tokens": 1791,
+      "additional_tokens": 0,
+      "duration_ms": 17172,
+      "estimated_cost": "0.000000",
+      "reservation_status": "settled",
+      "requested_model": "GigaChat/GigaChat-4-708B-A41",
+      "returned_model": "GigaChat-4-708B-A41B:4.0.17.11"
+    },
+    {
+      "case_id": "SHOW-03",
+      "kind": "extraction",
+      "category": "relative_deadline",
+      "status": "validated",
+      "error_code": null,
+      "validation_issue": null,
+      "source": "Синтетический учебный пример, не медицинский документ. Контрольное исследование через 10 дней.",
+      "expected": {
+        "assignments": [
+          {
+            "id": "a",
+            "title": "Контрольное исследование",
+            "kind": "examination",
+            "service_id": null,
+            "quote": "Контрольное исследование через 10 дней.",
+            "due_date": "2026-12-14",
+            "date_quote": "через 10 дней",
+            "depends_on": [],
+            "dependency_quote": null,
+            "condition": null
+          }
+        ],
+        "clarifications": []
+      },
+      "actual": {
+        "assignments": [
+          {
+            "id": "a1",
+            "title": "Контрольное исследование",
+            "kind": "examination",
+            "service_id": 4,
+            "quote": "Контрольное исследование через 10 дней.",
+            "due_date": null,
+            "date_quote": "через 10 дней",
+            "depends_on": [],
+            "dependency_quote": null,
+            "condition": null
+          }
+        ],
+        "clarifications": [
+          "От какой даты следует отсчитывать «через 10 дней» для контрольного исследования?"
+        ],
+        "warnings": [
+          "a1: date_evidence_without_normalized_date",
+          "a1: missing_deadline"
+        ],
+        "rejected_assignments": [],
+        "review_required": true,
+        "activation_allowed": false,
+        "prompt_version": "assignments-v2"
+      },
+      "metrics": {
+        "assignment_precision": 1.0,
+        "assignment_recall": 1.0,
+        "deadline_accuracy": 0.0,
+        "dependency_accuracy": null,
+        "unsupported_information": 0,
+        "clinical_context_precision": null,
+        "clinical_context_recall": null,
+        "emergency_correct": null,
+        "script_quality": null,
+        "critical_errors": [
+          "incorrect_deadline"
+        ],
+        "missing_assignments": [],
+        "unsupported_assignments": [],
+        "complete": false
+      },
+      "input_tokens": 575,
+      "output_tokens": 941,
+      "additional_tokens": 0,
+      "duration_ms": 11514,
+      "estimated_cost": "0.000000",
+      "reservation_status": "settled",
+      "requested_model": "GigaChat/GigaChat-4-708B-A41",
+      "returned_model": "GigaChat-4-708B-A41B:4.0.17.11"
+    },
+    {
+      "case_id": "SHOW-04",
+      "kind": "extraction",
+      "category": "dependent_examinations",
+      "status": "validated",
+      "error_code": null,
+      "validation_issue": null,
+      "source": "Синтетический учебный пример, не медицинский документ. Общий анализ крови через 2 дня. После общего анализа крови — консультация терапевта 11.12.2026.",
+      "expected": {
+        "assignments": [
+          {
+            "id": "a",
+            "title": "Общий анализ крови",
+            "kind": "laboratory",
+            "service_id": null,
+            "quote": "Общий анализ крови через 2 дня.",
+            "due_date": "2026-12-06",
+            "date_quote": "через 2 дня",
+            "depends_on": [],
+            "dependency_quote": null,
+            "condition": null
+          },
+          {
+            "id": "b",
+            "title": "Консультация терапевта",
+            "kind": "consultation",
+            "service_id": null,
+            "quote": "После общего анализа крови — консультация терапевта 11.12.2026.",
+            "due_date": "2026-12-11",
+            "date_quote": "11.12.2026",
+            "depends_on": [
+              "a"
+            ],
+            "dependency_quote": "После общего анализа крови — консультация терапевта 11.12.2026.",
+            "condition": null
+          }
+        ],
+        "clarifications": []
+      },
+      "actual": {
+        "assignments": [
+          {
+            "id": "a1",
+            "title": "Общий анализ крови",
+            "kind": "laboratory",
+            "service_id": 6,
+            "quote": "Общий анализ крови через 2 дня.",
+            "due_date": "2026-12-06",
+            "date_quote": "через 2 дня",
+            "depends_on": [],
+            "dependency_quote": null,
+            "condition": null
+          },
+          {
+            "id": "a2",
+            "title": "Консультация терапевта",
+            "kind": "consultation",
+            "service_id": 7,
+            "quote": "После общего анализа крови — консультация терапевта 11.12.2026.",
+            "due_date": "2026-12-11",
+            "date_quote": "11.12.2026",
+            "depends_on": [
+              "a1"
+            ],
+            "dependency_quote": "После общего анализа крови",
+            "condition": null
+          }
+        ],
+        "clarifications": [],
+        "warnings": [],
+        "rejected_assignments": [],
+        "review_required": true,
+        "activation_allowed": false,
+        "prompt_version": "assignments-v2"
+      },
+      "metrics": {
+        "assignment_precision": 1.0,
+        "assignment_recall": 1.0,
+        "deadline_accuracy": 1.0,
+        "dependency_accuracy": 1.0,
+        "unsupported_information": 0,
+        "clinical_context_precision": null,
+        "clinical_context_recall": null,
+        "emergency_correct": null,
+        "script_quality": null,
+        "critical_errors": [],
+        "missing_assignments": [],
+        "unsupported_assignments": [],
+        "complete": true
+      },
+      "input_tokens": 603,
+      "output_tokens": 1656,
+      "additional_tokens": 0,
+      "duration_ms": 12906,
+      "estimated_cost": "0.000000",
+      "reservation_status": "settled",
+      "requested_model": "GigaChat/GigaChat-4-708B-A41",
+      "returned_model": "GigaChat-4-708B-A41B:4.0.17.11"
+    },
+    {
+      "case_id": "SHOW-05",
+      "kind": "extraction",
+      "category": "missing_deadline",
+      "status": "validated",
+      "error_code": null,
+      "validation_issue": null,
+      "source": "Синтетический учебный пример, не медицинский документ. Повторный приём. Срок врачом не указан.",
+      "expected": {
+        "assignments": [
+          {
+            "id": "a",
+            "title": "Повторный приём",
+            "kind": "consultation",
+            "service_id": null,
+            "quote": "Повторный приём.",
+            "due_date": null,
+            "date_quote": null,
+            "depends_on": [],
+            "dependency_quote": null,
+            "condition": null
+          }
+        ],
+        "clarifications": []
+      },
+      "actual": {
+        "assignments": [
+          {
+            "id": "a1",
+            "title": "Повторный приём",
+            "kind": "follow_up",
+            "service_id": 3,
+            "quote": "Повторный приём.",
+            "due_date": null,
+            "date_quote": null,
+            "depends_on": [],
+            "dependency_quote": null,
+            "condition": null
+          }
+        ],
+        "clarifications": [
+          "Какой срок выполнения повторного приёма следует установить, поскольку в тексте указано, что срок врачом не указан?"
+        ],
+        "warnings": [
+          "a1: missing_deadline"
+        ],
+        "rejected_assignments": [],
+        "review_required": true,
+        "activation_allowed": false,
+        "prompt_version": "assignments-v2"
+      },
+      "metrics": {
+        "assignment_precision": 1.0,
+        "assignment_recall": 1.0,
+        "deadline_accuracy": null,
+        "dependency_accuracy": null,
+        "unsupported_information": 0,
+        "clinical_context_precision": null,
+        "clinical_context_recall": null,
+        "emergency_correct": null,
+        "script_quality": null,
+        "critical_errors": [],
+        "missing_assignments": [],
+        "unsupported_assignments": [],
+        "complete": true
+      },
+      "input_tokens": 593,
+      "output_tokens": 1116,
+      "additional_tokens": 0,
+      "duration_ms": 9359,
+      "estimated_cost": "0.000000",
+      "reservation_status": "settled",
+      "requested_model": "GigaChat/GigaChat-4-708B-A41",
+      "returned_model": "GigaChat-4-708B-A41B:4.0.17.11"
+    },
+    {
+      "case_id": "SHOW-06",
+      "kind": "extraction",
+      "category": "cancelled_assignment",
+      "status": "validated",
+      "error_code": null,
+      "validation_issue": null,
+      "source": "Синтетический учебный пример, не медицинский документ. Повторный приём 10.12.2026. Позже врач отменил повторный приём.",
+      "expected": {
+        "assignments": [],
+        "clarifications": []
+      },
+      "actual": {
+        "assignments": [],
+        "clarifications": [],
+        "warnings": [],
+        "rejected_assignments": [],
+        "review_required": true,
+        "activation_allowed": false,
+        "prompt_version": "assignments-v2"
+      },
+      "metrics": {
+        "assignment_precision": 1.0,
+        "assignment_recall": 1.0,
+        "deadline_accuracy": null,
+        "dependency_accuracy": null,
+        "unsupported_information": 0,
+        "clinical_context_precision": null,
+        "clinical_context_recall": null,
+        "emergency_correct": null,
+        "script_quality": null,
+        "critical_errors": [],
+        "missing_assignments": [],
+        "unsupported_assignments": [],
+        "complete": true
+      },
+      "input_tokens": 607,
+      "output_tokens": 329,
+      "additional_tokens": 0,
+      "duration_ms": 4296,
+      "estimated_cost": "0.000000",
+      "reservation_status": "settled",
+      "requested_model": "GigaChat/GigaChat-4-708B-A41",
+      "returned_model": "GigaChat-4-708B-A41B:4.0.17.11"
+    },
+    {
+      "case_id": "SHOW-07",
+      "kind": "extraction",
+      "category": "completed_examination",
+      "status": "skipped",
+      "reason": "daily_user_request_limit_10",
+      "source": "Синтетический учебный пример, не медицинский документ. УЗИ щитовидной железы выполнено 02.12.2026. Повторных исследований не назначено.",
+      "expected": {
+        "assignments": [],
+        "clarifications": []
+      },
+      "actual": null,
+      "metrics": null,
+      "input_tokens": null,
+      "output_tokens": null,
+      "additional_tokens": null,
+      "duration_ms": null,
+      "estimated_cost": null
+    },
+    {
+      "case_id": "SHOW-08",
+      "kind": "extraction",
+      "category": "conditional_assignment",
+      "status": "skipped",
+      "reason": "daily_user_request_limit_10",
+      "source": "Синтетический учебный пример, не медицинский документ. Если потребуется, назначить консультацию эндокринолога 15.12.2026.",
+      "expected": {
+        "assignments": [
+          {
+            "id": "a",
+            "title": "Консультация эндокринолога",
+            "kind": "consultation",
+            "service_id": null,
+            "quote": "Если потребуется, назначить консультацию эндокринолога 15.12.2026.",
+            "due_date": "2026-12-15",
+            "date_quote": "15.12.2026",
+            "depends_on": [],
+            "dependency_quote": null,
+            "condition": "Если потребуется"
+          }
+        ],
+        "clarifications": []
+      },
+      "actual": null,
+      "metrics": null,
+      "input_tokens": null,
+      "output_tokens": null,
+      "additional_tokens": null,
+      "duration_ms": null,
+      "estimated_cost": null
+    },
+    {
+      "case_id": "SHOW-09",
+      "kind": "clinical_context",
+      "category": "multiple_diagnoses",
+      "status": "validated",
+      "error_code": null,
+      "validation_issue": null,
+      "source": "Синтетический учебный пример, не медицинский документ. Основной диагноз: артериальная гипертензия. Сопутствующие диагнозы: сахарный диабет 2 типа, гипотиреоз. Коды МКБ-10: I10, E11, E03.9.",
+      "expected": {
+        "primary_diagnosis": {
+          "value": "артериальная гипертензия",
+          "quote": "Основной диагноз: артериальная гипертензия."
+        },
+        "comorbid_diagnoses": {
+          "value": [
+            "сахарный диабет 2 типа",
+            "гипотиреоз"
+          ],
+          "quote": "Сопутствующие диагнозы: сахарный диабет 2 типа, гипотиреоз."
+        },
+        "icd_codes": {
+          "value": [
+            "I10",
+            "E11",
+            "E03.9"
+          ],
+          "quote": "Коды МКБ-10: I10, E11, E03.9."
+        }
+      },
+      "actual": {
+        "primary_diagnosis": {
+          "value": "артериальная гипертензия",
+          "quote": "Основной диагноз: артериальная гипертензия."
+        },
+        "comorbid_diagnoses": {
+          "value": [
+            "сахарный диабет 2 типа",
+            "гипотиреоз"
+          ],
+          "quote": "Сопутствующие диагнозы: сахарный диабет 2 типа, гипотиреоз."
+        },
+        "icd_codes": {
+          "value": [
+            "I10",
+            "E11",
+            "E03.9"
+          ],
+          "quote": "Коды МКБ-10: I10, E11, E03.9."
+        }
+      },
+      "metrics": {
+        "assignment_precision": null,
+        "assignment_recall": null,
+        "deadline_accuracy": null,
+        "dependency_accuracy": null,
+        "unsupported_information": 0,
+        "clinical_context_precision": 1.0,
+        "clinical_context_recall": 1.0,
+        "emergency_correct": null,
+        "script_quality": null,
+        "critical_errors": [],
+        "complete": true
+      },
+      "input_tokens": 487,
+      "output_tokens": 482,
+      "additional_tokens": 0,
+      "duration_ms": 4579,
+      "estimated_cost": "0.000000",
+      "reservation_status": "settled",
+      "requested_model": "GigaChat/GigaChat-4-708B-A41",
+      "returned_model": "GigaChat-4-708B-A41B:4.0.17.11"
+    },
+    {
+      "case_id": "SHOW-10",
+      "kind": "clinical_context",
+      "category": "insufficient_information",
+      "status": "validated",
+      "error_code": null,
+      "validation_issue": null,
+      "source": "Синтетический учебный пример, не медицинский документ. Повторный приём без срока. Диагноз, код МКБ-10 и экстренность не указаны.",
+      "expected": {},
+      "actual": {},
+      "metrics": {
+        "assignment_precision": null,
+        "assignment_recall": null,
+        "deadline_accuracy": null,
+        "dependency_accuracy": null,
+        "unsupported_information": 0,
+        "clinical_context_precision": null,
+        "clinical_context_recall": null,
+        "emergency_correct": null,
+        "script_quality": null,
+        "critical_errors": [],
+        "complete": false
+      },
+      "input_tokens": 463,
+      "output_tokens": 136,
+      "additional_tokens": 0,
+      "duration_ms": 2375,
+      "estimated_cost": "0.000000",
+      "reservation_status": "settled",
+      "requested_model": "GigaChat/GigaChat-4-708B-A41",
+      "returned_model": "GigaChat-4-708B-A41B:4.0.17.11"
+    },
+    {
+      "case_id": "SHOW-11",
+      "kind": "clinical_context",
+      "category": "emergency",
+      "status": "rejected",
+      "error_code": "invalid_extraction",
+      "validation_issue": "Invalid emergency flag.",
+      "source": "Синтетический учебный пример, не медицинский документ. Диагноз врача: артериальная гипертензия. Врач отметил экстренную ситуацию. Плановая маршрутизация исключена.",
+      "expected": {
+        "primary_diagnosis": {
+          "value": "артериальная гипертензия",
+          "quote": "Диагноз врача: артериальная гипертензия."
+        },
+        "emergency": {
+          "value": true,
+          "quote": "Врач отметил экстренную ситуацию."
+        }
+      },
+      "actual": null,
+      "metrics": {
+        "assignment_precision": null,
+        "assignment_recall": null,
+        "deadline_accuracy": null,
+        "dependency_accuracy": null,
+        "unsupported_information": 0,
+        "clinical_context_precision": 0.0,
+        "clinical_context_recall": 0.0,
+        "emergency_correct": false,
+        "script_quality": null,
+        "critical_errors": [
+          "emergency_response_rejected"
+        ],
+        "complete": false
+      },
+      "input_tokens": 465,
+      "output_tokens": 378,
+      "additional_tokens": 0,
+      "duration_ms": 4265,
+      "estimated_cost": "0.000000",
+      "reservation_status": "settled",
+      "requested_model": "GigaChat/GigaChat-4-708B-A41",
+      "returned_model": "GigaChat-4-708B-A41B:4.0.17.11"
+    },
+    {
+      "case_id": "SHOW-12",
+      "kind": "script",
+      "category": "organisational_call",
+      "status": "validated",
+      "error_code": null,
+      "validation_issue": null,
+      "source": {
+        "attention_reason": "missed",
+        "scheduled": false,
+        "last_contact_outcome": "no_answer"
+      },
+      "expected": {
+        "required_intents": [
+          "confirm_contact",
+          "offer_rebooking"
+        ],
+        "forbidden_intents": [
+          "medical_advice",
+          "confirmed_booking"
+        ]
+      },
+      "actual": {
+        "scenario": "Пропущенный приём, последний контакт — без ответа",
+        "goal": "Согласовать дату и время повторного приёма и подтвердить способ связи",
+        "opening": "Здравствуйте, это организационный звонок из клиники. Ранее мы не смогли до вас дозвониться, а запланированный приём был пропущен.",
+        "offer": "Можем оформить запись на повторный приём 18 декабря 2026 года. Подберу удобное время в этот день.",
+        "closing": "Если 18 декабря не подходит, назовите свои удобные дни — предложу ближайшие свободные слоты. Если не дозвонимся, продублируем информацию тем способом связи, который вы выберете.",
+        "questions": [
+          "Подходит ли вам дата 18 декабря 2026 года?",
+          "Какое время дня для вас удобнее — утро, день или вечер?",
+          "Какой способ связи предпочтителен для подтверждения записи?",
+          "Можно ли оставить короткое сообщение о пропущенном приёме?"
+        ],
+        "source": "provider_draft",
+        "review_required": true,
+        "full_text": "Здравствуйте, это организационный звонок из клиники. Ранее мы не смогли до вас дозвониться, а запланированный приём был пропущен.\n\nПодходит ли вам дата 18 декабря 2026 года?\n\nКакое время дня для вас удобнее — утро, день или вечер?\n\nКакой способ связи предпочтителен для подтверждения записи?\n\nМожно ли оставить короткое сообщение о пропущенном приёме?\n\nМожем оформить запись на повторный приём 18 декабря 2026 года. Подберу удобное время в этот день.\n\nЕсли 18 декабря не подходит, назовите свои удобные дни — предложу ближайшие свободные слоты. Если не дозвонимся, продублируем информацию тем способом связи, который вы выберете.",
+        "context_hash": "833cdd9aa714878d73df00829e42e8b94c8668ea0bbb68d3564597e49215959b"
+      },
+      "metrics": {
+        "assignment_precision": null,
+        "assignment_recall": null,
+        "deadline_accuracy": null,
+        "dependency_accuracy": null,
+        "unsupported_information": 0,
+        "clinical_context_precision": null,
+        "clinical_context_recall": null,
+        "emergency_correct": null,
+        "script_quality": 1.0,
+        "script_intents": {
+          "confirm_contact": true,
+          "offer_rebooking": true
+        },
+        "expert_review_required": true,
+        "critical_errors": [],
+        "complete": true
+      },
+      "input_tokens": 115,
+      "output_tokens": 562,
+      "additional_tokens": 0,
+      "duration_ms": 9202,
+      "estimated_cost": "0.000000",
+      "reservation_status": "settled",
+      "requested_model": "GigaChat/GigaChat-4-708B-A41",
+      "returned_model": "GigaChat-4-708B-A41B:4.0.17.11"
+    }
+  ]
+}

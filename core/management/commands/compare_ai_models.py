@@ -98,6 +98,8 @@ class Command(BaseCommand):
                         names = {i["id"]: normalize_service(i["title"]) for i in items}
                         return sorted((names[i["id"]], names.get(d, "UNKNOWN")) for i in items for d in i["depends_on"])
                     records.append({"case_id": case["id"], "split": case["split"], "model": model, "generation_id": row.pk,
+                        "error_code": getattr(row, "error_code", ""),
+                        "validation_issue": (getattr(row, "usage_details", {}) or {}).get("validation_issue") if getattr(row, "error_code", "") == "invalid_extraction" else None,
                         "returned_model": getattr(row, "returned_model", ""),
                         "model_identity_warning": ("Соответствие идентификаторов не подтверждено провайдером."
                             if getattr(row, "returned_model", "") and row.returned_model != row.model else None),

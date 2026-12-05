@@ -47,8 +47,14 @@ class LabTests(SimpleTestCase):
         self.assertIn("inactive_assignment_reactivated", evaluate_showcase_result(cases["SHOW-06"], cancelled)["critical_errors"])
         emergency = evaluate_showcase_result(cases["SHOW-11"], {}, "rejected")
         self.assertFalse(emergency["complete"])
-        self.assertIn("emergency_not_recognised", emergency["critical_errors"])
+        self.assertIn("emergency_response_rejected", emergency["critical_errors"])
         self.assertIsNone(emergency["assignment_precision"])
+        no_date = evaluate_showcase_result(cases["SHOW-05"], cases["SHOW-05"]["expected"])
+        self.assertIsNone(no_date["deadline_accuracy"])
+        self.assertTrue(no_date["complete"])
+        no_clinical_facts = evaluate_showcase_result(cases["SHOW-10"], {}, "validated")
+        self.assertIsNone(no_clinical_facts["clinical_context_precision"])
+        self.assertIsNone(no_clinical_facts["clinical_context_recall"])
 
     def test_control_has_no_source_duplicates(self):
         cases = scenarios()
