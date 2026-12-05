@@ -3,7 +3,7 @@ from datetime import date
 
 from django.test import SimpleTestCase
 
-from core.ai_extraction import ExtractionValidationError, extract_with_provider, normalize_response_structure, validate_clinical_context, validate_extraction
+from core.ai_extraction import ExtractionValidationError, clinical_clarification_questions, extract_with_provider, normalize_response_structure, validate_clinical_context, validate_extraction
 
 
 class ExtractionValidationTests(SimpleTestCase):
@@ -65,8 +65,9 @@ class ExtractionValidationTests(SimpleTestCase):
         p = self.payload()
         p["assignments"][0]["due_date"] = None
         result = self.validate(p)
-        self.assertIn("a: date_evidence_without_normalized_date", result["warnings"])
-        self.assertIsNone(result["assignments"][0]["due_date"])
+        self.assertIn("a: deterministic_relative_deadline_requires_review", result["warnings"])
+        self.assertEqual(result["assignments"][0]["due_date"], "2026-12-18")
+        self.assertEqual(result["assignments"][0]["date_quote"], "через 14 дней")
         p["assignments"][0]["date_quote"] = "Несуществующая цитата"
         with self.assertRaises(ExtractionValidationError):
             self.validate(p)
@@ -110,6 +111,81 @@ class ExtractionValidationTests(SimpleTestCase):
         with self.assertRaises(ExtractionValidationError):
             validate_clinical_context(normalize_response_structure(
                 {"emergency": {"value": "false", "quote": "Нет данных."}}, kind="clinical_context"), source)
+
+    def test_emergency_three_states_and_contradiction(self):
+        positive = "Врач отметил экстренную ситуацию."
+        negative = "Экстренных состояний нет."
+        unknown = "Экстренность не указана."
+        for source, value in ((positive, "экстренно"), (negative, "нет")):
+            raw = {"emergency": {"value": value, "quote": source}}
+            actual = validate_clinical_context(normalize_response_structure(raw, kind="clinical_context"), source)
+            self.assertEqual(actual["emergency"]["value"], source == positive)
+        self.assertEqual(validate_clinical_context(normalize_response_structure(
+            {"emergency": {"value": "неизвестно", "quote": unknown}}, kind="clinical_context"), unknown), {})
+        with self.assertRaises(ExtractionValidationError):
+            validate_clinical_context({"emergency": {"value": True, "quote": negative}}, negative)
+        with self.assertRaises(ExtractionValidationError):
+            validate_clinical_context({"emergency": {"value": False, "quote": positive}}, positive)
+
+    def test_relative_offsets_calendar_and_ambiguous_event(self):
+        from core.ai_extraction import resolve_relative_deadline
+        cases = [
+            ("через 10 дней", date(2026, 12, 4), date(2026, 12, 14)),
+            ("через 2 недели", date(2026, 12, 25), date(2027, 1, 8)),
+            ("через 1 месяц", date(2027, 1, 31), date(2027, 2, 28)),
+            ("через 1 месяц", date(2028, 1, 31), date(2028, 2, 29)),
+            ("через 2 месяца", date(2026, 11, 30), date(2027, 1, 30)),
+        ]
+        for phrase, anchor, expected in cases:
+            source = "Контрольное исследование " + phrase + "."
+            with self.subTest(phrase=phrase, anchor=anchor):
+                self.assertEqual(resolve_relative_deadline(source, source, phrase, anchor), expected)
+        source = "Контрольное исследование через 10 дней после операции."
+        self.assertIsNone(resolve_relative_deadline(source, source, "через 10 дней", date(2026, 12, 4)))
+        dated = "Контрольное исследование через 10 дней после операции 04.12.2026."
+        self.assertEqual(resolve_relative_deadline(dated, dated, "через 10 дней", None), date(2026, 12, 14))
+        self.assertIsNone(resolve_relative_deadline("Контрольное исследование через 10 дней.",
+            "Контрольное исследование через 10 дней.", "через 10 дней", None))
+        unresolved = "Контрольное исследование через 10 дней после операции."
+        raw = {"assignments": [{"id":"a", "title":"Контрольное исследование", "kind":"examination",
+            "service_id":1, "quote":unresolved, "due_date":None, "date_quote":"через 10 дней",
+            "depends_on":[], "dependency_quote":None, "condition":None}], "clarifications":[]}
+        reviewed = validate_extraction(raw, unresolved, {1:"Контрольное исследование"}, date(2026, 12, 4))
+        self.assertIsNone(reviewed["assignments"][0]["due_date"])
+        self.assertTrue(any("события отсчёта" in q for q in reviewed["clarifications"]))
+        raw["assignments"][0]["due_date"] = "2026-12-14"
+        with self.assertRaises(ExtractionValidationError):
+            validate_extraction(raw, unresolved, {1:"Контрольное исследование"}, date(2026, 12, 4))
+
+    def test_show03_saved_gold_is_resolved_without_changing_gold(self):
+        from core.ai_lab import showcase_scenarios
+        case = next(row for row in showcase_scenarios() if row["id"] == "SHOW-03")
+        raw = {"assignments": [{**case["expected"]["assignments"][0], "due_date": None}], "clarifications": []}
+        actual = validate_extraction(raw, case["source"], case["services"], date.fromisoformat(case["reference_date"]))
+        self.assertEqual(actual["assignments"][0]["due_date"], case["expected"]["assignments"][0]["due_date"])
+
+    def test_show07_completed_and_show08_conditional_remain_review_only(self):
+        from core.ai_lab import showcase_scenarios
+        cases = {row["id"]: row for row in showcase_scenarios()}
+        completed = cases["SHOW-07"]
+        result = validate_extraction(completed["expected"], completed["source"], completed["services"],
+            date.fromisoformat(completed["reference_date"]))
+        self.assertEqual(result["assignments"], [])
+        self.assertFalse(result["activation_allowed"])
+        conditional = cases["SHOW-08"]
+        result = validate_extraction(conditional["expected"], conditional["source"], conditional["services"],
+            date.fromisoformat(conditional["reference_date"]))
+        self.assertIn("a: conditional_assignment", result["warnings"])
+        self.assertEqual(result["assignments"][0]["condition"], conditional["expected"]["assignments"][0]["condition"])
+        self.assertFalse(result["activation_allowed"])
+
+    def test_show10_requires_explicit_clinical_questions(self):
+        from core.ai_lab import showcase_scenarios
+        case = next(row for row in showcase_scenarios() if row["id"] == "SHOW-10")
+        self.assertEqual(validate_clinical_context({}, case["source"]), {})
+        questions = clinical_clarification_questions({})
+        self.assertEqual(len(questions), 3)
+        self.assertTrue(any("экстренным" in q for q in questions))
 
     def test_script_question_string_is_wrapped_without_rewriting_text(self):
         payload = {"scenario": "Учебный звонок", "questions": "Удобно говорить?"}

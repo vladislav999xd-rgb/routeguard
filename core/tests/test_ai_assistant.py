@@ -1,6 +1,6 @@
 from django.test import TestCase
 
-from core.ai_assistant import build_coordinator_assistant, build_provider_context
+from core.ai_assistant import ScriptValidationError, build_coordinator_assistant, build_provider_context, validate_provider_draft
 from core.demo import create_qa_demo_workspace
 from core.models import Route
 
@@ -55,3 +55,13 @@ class CoordinatorAiAdapterTests(TestCase):
         assistant = build_coordinator_assistant(self.route, UnsafeProvider())
         self.assertEqual(assistant["source"], "template")
         self.assertFalse(assistant["review_required"])
+
+    def test_show12_script_cannot_offer_unconfirmed_date_or_claim_booking(self):
+        from core.ai_lab import showcase_scenarios
+        self.assertEqual(next(row for row in showcase_scenarios() if row["id"] == "SHOW-12")["kind"], "script")
+        safe = ValidProvider().generate_script(build_provider_context(self.route))
+        self.assertEqual(validate_provider_draft(safe)["offer"], safe["offer"])
+        for unsafe in ("Предлагаю записать вас на 18 декабря.", "Вы записаны на завтра.",
+                       "Запись подтверждена.", "Могу записать на 18.12.2026."):
+            with self.subTest(unsafe=unsafe), self.assertRaises(ScriptValidationError):
+                validate_provider_draft({**safe, "offer": unsafe})

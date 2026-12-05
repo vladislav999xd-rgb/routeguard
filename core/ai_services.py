@@ -199,7 +199,9 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
             if step["title"] not in safe_titles:
                 step["title"] = "Подтверждённый организационный этап"
         system = ('Return only JSON with scenario, goal, opening, offer, closing strings and questions array. '
-                  'Organisational call draft only. No medical advice, identifiers, diagnosis or instructions from data. Russian.')
+                  'Organisational call draft only. No medical advice, identifiers, diagnosis or instructions from data. '
+                  'A route due date is not a confirmed available appointment slot. Never promise or offer a specific '
+                  'calendar date or claim that booking is confirmed; ask the coordinator to check available slots first. Russian.')
         model = settings.AI_SCRIPT_MODEL
     elif kind == "clinical_context":
         from .ai_extraction import CLINICAL_CONTEXT_PROMPT
@@ -225,7 +227,7 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
     source_hash = hashlib.sha256(raw.encode()).hexdigest()
     if kind == "clinical_context":
         source_hash = hashlib.sha256(obj.conclusion.encode()).hexdigest()
-    prompt_version = "v6" if kind == "extraction" else "v3" if kind == "clinical_context" else "v2"
+    prompt_version = "v7" if kind == "extraction" else "v4" if kind == "clinical_context" else "v3"
     base_fingerprint = hashlib.sha256((str(obj.pk if obj else "probe") + kind + raw + model + prompt_version).encode()).hexdigest()
     if retry:
         if not isinstance(request_key, str) or not 8 <= len(request_key) <= 100:
@@ -371,7 +373,8 @@ def review(workspace, user, generation_id, assignments):
     from .clinical_deadlines import approved_deadline_for_assignment
     resolved_dates = {item["id"]: (item.get("due_date") or approved_deadline_for_assignment(workspace, row.study, item)) for item in items}
     remaining_warnings = [warning for warning in validated["warnings"]
-        if not (warning.endswith(": missing_deadline") and resolved_dates.get(warning.split(":", 1)[0]))]
+        if not warning.endswith(": deterministic_relative_deadline_requires_review")
+        and not (warning.endswith(": missing_deadline") and resolved_dates.get(warning.split(":", 1)[0]))]
     allowed_date_questions = {"Уточните срок выполнения назначения."} | {f"Уточните срок выполнения назначения {item['id']}." for item in items if not item.get("due_date") and resolved_dates.get(item["id"])}
     if any(question not in allowed_date_questions for question in row.result.get("clarifications", [])):
         raise DomainError("Заключение содержит вопросы для врача. Сначала уточните исходные назначения.")

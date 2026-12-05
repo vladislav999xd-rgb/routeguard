@@ -64,10 +64,10 @@ def validate_context(context, source):
             raise DomainError("Клиническое значение отсутствует в цитате.")
         if isinstance(value, list) and (not value or any(not isinstance(v, str) or not v or v.casefold() not in quote.casefold() for v in value)):
             raise DomainError("Клинические значения отсутствуют в цитате.")
-        if type(value) is bool and key == "emergency" and value is True and not any(marker in quote.casefold() for marker in ("экстренн", "неотложн")):
-            raise DomainError("Экстренный флаг не подтверждён источником.")
-        if key == "emergency" and value is False and not any(marker in quote.casefold() for marker in ("экстренных состояний нет", "экстренное состояние отсутствует", "неотложных состояний нет")):
-            raise DomainError("Плановый характер помощи требует явного подтверждения в источнике.")
+        if key == "emergency":
+            from .ai_extraction import emergency_evidence
+            if type(value) is not bool or emergency_evidence(quote) is not value:
+                raise DomainError("Экстренность требует однозначного подтверждения в источнике.")
         values[key] = value
     return values
 

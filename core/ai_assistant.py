@@ -50,6 +50,11 @@ PROHIBITED_ASSERTIONS = re.compile(
     r"не\s+опасн|срочн[оы]|экстренн|\b\d+\s*(?:мг|мл|mg|ml)\b",
     re.I,
 )
+UNCONFIRMED_DATE = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?\b|"
+    r"\b\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\b|"
+    r"\b(?:завтра|послезавтра)\b|"
+    r"\b(?:в|во)\s+(?:понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье)\b", re.I)
 
 
 def build_provider_context(route: Route) -> dict[str, Any]:
@@ -100,6 +105,10 @@ def validate_provider_draft(payload: Mapping[str, Any]) -> dict[str, Any]:
         raise ScriptValidationError("Links and markup are not allowed.")
     if PROHIBITED_ASSERTIONS.search(combined):
         raise ScriptValidationError("Unsupported medical assertions are not allowed.")
+    # A route deadline is not a free appointment slot. Generated drafts never
+    # promise a concrete date; staff can offer a slot only after checking it.
+    if UNCONFIRMED_DATE.search(combined) or re.search(r"\b(?:вы\s+записаны|запись\s+подтверждена|место\s+забронировано)\b", combined):
+        raise ScriptValidationError("A concrete appointment needs a confirmed available slot.")
     if re.search(r"\b[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\+7|8)[\s()-]*\d[\d\s()-]{8,}", combined):
         raise ScriptValidationError("Personal contact identifiers are not allowed.")
     return cleaned
@@ -115,6 +124,10 @@ def build_coordinator_assistant(route: Route, provider: CoordinatorScriptProvide
         digest = hashlib.sha256(json.dumps(build_provider_context(route), ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         saved = AIGeneration.objects.filter(workspace=route.workspace, route=route, kind="script", status="validated").order_by("-id").first()
         if saved and saved.result.get("context_hash") == digest:
+            try:
+                validate_provider_draft({key: saved.result.get(key) for key in (*REQUIRED_TEXT_FIELDS, "questions")})
+            except ScriptValidationError:
+                return fallback
             return {**fallback, **saved.result, "review_required": saved.reviewed_at is None}
     if provider is None or route.workspace.kind != Workspace.Kind.DEMO:
         return fallback
