@@ -276,6 +276,8 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         row.input_tokens, row.output_tokens = result.prompt_tokens, result.completion_tokens
         row.additional_tokens = getattr(result, "additional_tokens", 0)
         row.usage_details = getattr(result, "usage_details", {})
+        if getattr(result, "diagnostic", None):
+            row.usage_details = {**row.usage_details, "provider_diagnostic": result.diagnostic}
         row.model = result.model
         if kind == "probe":
             if result.payload != {"status": "ok"}:
@@ -295,6 +297,8 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         row.status = "validated"
     except LLMError as error:
         row.status, row.error_code = "rejected", error.code
+        if error.diagnostic:
+            row.usage_details = {"provider_diagnostic": error.diagnostic}
         if kind == "script":
             row.result = {**build_call_assistant(obj), "source": "template", "review_required": False}
     except Exception:

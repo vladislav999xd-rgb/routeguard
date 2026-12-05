@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Mapping
@@ -24,9 +25,42 @@ CLOUDRU_MODEL = "GigaChat/GigaChat-4-708B-A41"
 class LLMError(Exception):
     """Safe error code, deliberately excluding provider bodies and credentials."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, diagnostic: dict[str, Any] | None = None):
         self.code = code
+        self.diagnostic = diagnostic or {}
         super().__init__(code)
+
+
+_SAFE_ID = re.compile(r"[A-Za-z0-9._:/-]{1,160}\Z")
+
+
+def _safe_id(value: Any, secret: str = "") -> str | None:
+    return value if isinstance(value, str) and _SAFE_ID.fullmatch(value) and (not secret or secret not in value) else None
+
+
+def _safe_usage(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    result = {key: value[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens", "additional_tokens")
+              if type(value.get(key)) is int and value[key] >= 0}
+    for group in ("prompt_tokens_details", "completion_tokens_details"):
+        details = value.get(group)
+        if isinstance(details, dict):
+            kept = {key: details[key] for key in ("cached_tokens", "reasoning_tokens")
+                    if type(details.get(key)) is int and details[key] >= 0}
+            if kept:
+                result[group] = kept
+    return result
+
+
+def _diagnostic(requested_model: str, *, returned_model: Any = None, status: Any = None,
+                finish_reason: Any = None, usage: Any = None, request_id: Any = None,
+                duration_ms: int = 0, json_valid: bool | None = None, api_key: str = "") -> dict[str, Any]:
+    return {"requested_model": _safe_id(requested_model), "returned_model": _safe_id(returned_model, api_key),
+            "http_status": status if type(status) is int and 100 <= status <= 599 else None,
+            "finish_reason": _safe_id(finish_reason), "usage": _safe_usage(usage),
+            "request_id": _safe_id(request_id, api_key), "duration_ms": max(0, duration_ms),
+            "json_valid": json_valid}
 
 
 def _setting(name: str, default: Any = "") -> Any:
@@ -107,6 +141,7 @@ class LLMResult:
     attempts: int
     additional_tokens: int = 0
     usage_details: dict[str, Any] = field(default_factory=dict)
+    diagnostic: dict[str, Any] = field(default_factory=dict)
 
     @property
     def input_tokens(self) -> int:
@@ -184,17 +219,16 @@ class LLMClient:
         for attempt in range(1, attempts + 1):
             try:
                 with build_opener(_NoRedirect()).open(request, timeout=cfg.timeout) as response:
+                    http_status = getattr(response, "status", None)
                     raw = response.read(cfg.max_response_bytes + 1)
                 if len(raw) > cfg.max_response_bytes:
                     raise LLMError("response_too_large")
                 data = json.loads(raw)
                 if not isinstance(data, dict):
                     raise LLMError("invalid_response")
-                if cfg.provider == "cloudru" and data.get("model") != selected_model:
-                    raise LLMError("unexpected_model")
-                choice = data["choices"][0]
-                if choice.get("finish_reason") not in {None, "stop"}:
-                    raise LLMError("incomplete_response")
+                choice = data.get("choices", [None])[0] if isinstance(data.get("choices"), list) and data["choices"] else None
+                finish_reason = choice.get("finish_reason") if isinstance(choice, dict) else None
+                content_value = choice.get("message", {}).get("content") if isinstance(choice, dict) and isinstance(choice.get("message"), dict) else None
                 def unique_fields(pairs):
                     result = {}
                     for key, value in pairs:
@@ -202,33 +236,50 @@ class LLMClient:
                             raise ValueError("Duplicate response key")
                         result[key] = value
                     return result
-                payload = json.loads(choice["message"]["content"], object_pairs_hook=unique_fields)
-                usage = data["usage"]
+                try:
+                    payload = json.loads(content_value, object_pairs_hook=unique_fields)
+                    json_valid = isinstance(payload, dict)
+                except (ValueError, TypeError):
+                    payload, json_valid = None, False
+                diagnostic = _diagnostic(selected_model, returned_model=data.get("model"),
+                    status=http_status, finish_reason=finish_reason, usage=data.get("usage"),
+                    request_id=data.get("id"), duration_ms=int((time.monotonic() - started) * 1000),
+                    json_valid=json_valid, api_key=cfg.api_key)
+                if cfg.provider == "cloudru" and data.get("model") != selected_model:
+                    raise LLMError("unexpected_model", diagnostic)
+                if finish_reason not in {None, "stop"}:
+                    raise LLMError("incomplete_response", diagnostic)
+                if not json_valid:
+                    raise LLMError("invalid_response", diagnostic)
+                usage = data.get("usage")
+                if not isinstance(usage, dict):
+                    raise LLMError("invalid_response", diagnostic)
                 prompt, completion = usage["prompt_tokens"], usage["completion_tokens"]
                 if (not isinstance(payload, dict) or type(prompt) is not int or type(completion) is not int
                         or prompt < 0 or completion < 0 or completion > cfg.max_output_tokens):
-                    raise LLMError("invalid_response")
+                    raise LLMError("invalid_response", diagnostic)
                 total = usage.get("total_tokens", prompt + completion)
                 extra = usage.get("additional_tokens", 0)
                 if type(total) is not int or total < prompt + completion or type(extra) is not int or extra < 0:
-                    raise LLMError("invalid_usage")
+                    raise LLMError("invalid_usage", diagnostic)
                 details = {"total_tokens": total}
                 # Reasoning/cache token details are subsets of the provider totals; never add twice.
                 for key in ("prompt_tokens_details", "completion_tokens_details"):
                     values = usage.get(key, {})
                     if not isinstance(values, dict):
-                        raise LLMError("invalid_usage")
+                            raise LLMError("invalid_usage", diagnostic)
                     details[key] = {k: v for k, v in values.items() if isinstance(k, str) and type(v) is int and v >= 0}
                 return LLMResult(payload, selected_model, prompt, completion,
                                  int((time.monotonic() - started) * 1000), attempt,
-                                 max(extra, total - prompt - completion), details)
+                                 max(extra, total - prompt - completion), details, diagnostic)
             except HTTPError as error:
                 code = ("authentication_failed" if error.code in {401, 403} else
                         "payment_required" if error.code == 402 else
                         "request_rejected" if error.code in {400, 404, 422} else
                         "rate_limited" if error.code == 429 else "provider_unavailable")
                 if error.code not in {429, 502, 503} or attempt == attempts:
-                    raise LLMError(code) from None
+                    raise LLMError(code, _diagnostic(selected_model, status=error.code,
+                        duration_ms=int((time.monotonic() - started) * 1000), api_key=cfg.api_key)) from None
             except (URLError, TimeoutError, OSError):
                 # Timeouts are not retried: the provider may already have billed.
                 raise LLMError("connection_failed") from None

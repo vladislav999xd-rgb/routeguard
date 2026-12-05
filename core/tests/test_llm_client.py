@@ -16,7 +16,9 @@ class LLMClientTests(SimpleTestCase):
         data = {"choices": [{"message": {"content": '{"goal":"call"}'}, "finish_reason": "stop"}],
                 "usage": {"prompt_tokens": 30, "completion_tokens": 12}}
         data.update(kwargs)
-        return BytesIO(json.dumps(data).encode())
+        response = BytesIO(json.dumps(data).encode())
+        response.status = 200
+        return response
 
     @patch("core.llm_client.build_opener")
     def test_usage_and_json_and_auth(self, opener):
@@ -121,6 +123,55 @@ class LLMClientTests(SimpleTestCase):
                 opener.return_value.open.return_value = self.response(model=model)
                 with self.assertRaisesRegex(LLMError, "^unexpected_model$"):
                     LLMClient(self.cloudru_config()).complete_json("JSON", {})
+
+    @patch("core.llm_client.build_opener")
+    def test_cloudru_mismatch_retains_only_safe_diagnostic_fields(self, opener):
+        opener.return_value.open.return_value = self.response(model="provider/alternate-id", id="chatcmpl-test-1",
+            usage={"prompt_tokens": 200, "completion_tokens": 24, "total_tokens": 224,
+                   "private_note": "must-not-store"}, extra_private="must-not-store")
+        with self.assertRaises(LLMError) as caught:
+            LLMClient(self.cloudru_config()).complete_json("JSON", {"private": "must-not-store"})
+        self.assertEqual(caught.exception.code, "unexpected_model")
+        diagnostic = caught.exception.diagnostic
+        self.assertEqual(diagnostic["requested_model"], CLOUDRU_MODEL)
+        self.assertEqual(diagnostic["returned_model"], "provider/alternate-id")
+        self.assertEqual(diagnostic["http_status"], 200)
+        self.assertEqual(diagnostic["finish_reason"], "stop")
+        self.assertEqual(diagnostic["usage"], {"prompt_tokens": 200, "completion_tokens": 24, "total_tokens": 224})
+        self.assertEqual(diagnostic["request_id"], "chatcmpl-test-1")
+        self.assertTrue(diagnostic["json_valid"])
+        self.assertGreaterEqual(diagnostic["duration_ms"], 0)
+        self.assertEqual(set(diagnostic), {"requested_model", "returned_model", "http_status", "finish_reason",
+                                           "usage", "request_id", "duration_ms", "json_valid"})
+        self.assertNotIn("must-not-store", json.dumps(diagnostic))
+        self.assertNotIn("synthetic-test-key", json.dumps(diagnostic))
+
+    @patch("core.llm_client.build_opener")
+    def test_cloudru_missing_model_and_invalid_json_are_distinguished(self, opener):
+        opener.return_value.open.return_value = self.response(id="chatcmpl-test-2",
+            choices=[{"message": {"content": "not JSON"}, "finish_reason": "stop"}])
+        with self.assertRaises(LLMError) as caught:
+            LLMClient(self.cloudru_config()).complete_json("JSON", {})
+        self.assertEqual(caught.exception.code, "unexpected_model")
+        self.assertIsNone(caught.exception.diagnostic["returned_model"])
+        self.assertFalse(caught.exception.diagnostic["json_valid"])
+
+    @patch("core.llm_client.build_opener")
+    def test_cloudru_success_has_safe_diagnostic_without_content(self, opener):
+        opener.return_value.open.return_value = self.response(model=CLOUDRU_MODEL, id="chatcmpl-test-3")
+        result = LLMClient(self.cloudru_config()).complete_json("JSON", {})
+        self.assertEqual(result.diagnostic["returned_model"], CLOUDRU_MODEL)
+        self.assertTrue(result.diagnostic["json_valid"])
+        self.assertNotIn("goal", json.dumps(result.diagnostic))
+
+    @patch("core.llm_client.build_opener")
+    def test_cloudru_diagnostic_redacts_echoed_key(self, opener):
+        opener.return_value.open.return_value = self.response(model="synthetic-test-key", id="synthetic-test-key")
+        with self.assertRaises(LLMError) as caught:
+            LLMClient(self.cloudru_config()).complete_json("JSON", {})
+        self.assertIsNone(caught.exception.diagnostic["returned_model"])
+        self.assertIsNone(caught.exception.diagnostic["request_id"])
+        self.assertNotIn("synthetic-test-key", json.dumps(caught.exception.diagnostic))
 
     @patch("core.llm_client.build_opener")
     def test_cloudru_rejects_missing_usage_or_non_json_content(self, opener):

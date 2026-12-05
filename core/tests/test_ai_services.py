@@ -84,6 +84,21 @@ class AIServicesTests(TestCase):
         self.assertEqual(first.error_code, "connection_failed")
         self.assertGreater(AIBudget.objects.get(pk="project").reserved_tokens, 0)
         self.assertEqual(generate(self.workspace, self.user, "extraction", study).pk, first.pk)
+
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_probe_persists_safe_mismatch_metadata_without_releasing_reserve(self, provider):
+        provider.side_effect = LLMError("unexpected_model", {
+            "requested_model": "mock-model", "returned_model": None, "http_status": 200,
+            "finish_reason": "stop", "usage": {"total_tokens": 224},
+            "request_id": "chatcmpl-test", "duration_ms": 1234, "json_valid": True})
+        row = generate(self.workspace, self.user, "probe", expenses_approved=True,
+                       request_key="synthetic-test-request-key")
+        self.assertEqual(row.status, "rejected")
+        self.assertEqual(row.error_code, "unexpected_model")
+        self.assertEqual(row.usage_details["provider_diagnostic"]["usage"], {"total_tokens": 224})
+        self.assertEqual(row.reservation_status, "held")
+        self.assertGreater(AIBudget.objects.get(pk="project").reserved_tokens, 0)
+        provider.assert_called_once()
         self.assertEqual(provider.call_count, 1)
 
     @patch("core.ai_services.LLMClient.generate_json")
