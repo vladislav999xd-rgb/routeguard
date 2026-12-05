@@ -279,7 +279,7 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
         row.model = result.model
         if kind == "probe":
             if result.payload != {"status": "ok"}:
-                raise ValueError("Invalid diagnostic reply")
+                raise LLMError("invalid_diagnostic_reply")
             row.result = {"status": "available", "message": "Модель ответила на диагностический запрос."}
         elif kind in {"script", "lab_script"}:
             draft = validate_provider_draft(result.payload)
@@ -293,6 +293,10 @@ def generate(workspace, user, kind, obj=None, *, retry=False, request_key="", ex
             from .ai_extraction import validate_extraction
             row.result = validate_extraction(result.payload, obj.conclusion, dict(Service.objects.filter(workspace=workspace).values_list("id", "name")), obj.study_date)
         row.status = "validated"
+    except LLMError as error:
+        row.status, row.error_code = "rejected", error.code
+        if kind == "script":
+            row.result = {**build_call_assistant(obj), "source": "template", "review_required": False}
     except Exception:
         row.status, row.error_code = "rejected", "provider_or_validation_error"
         if kind == "script":

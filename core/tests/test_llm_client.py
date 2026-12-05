@@ -144,13 +144,14 @@ class LLMClientTests(SimpleTestCase):
     @patch("core.llm_client.build_opener")
     def test_cloudru_request_errors_are_safe_and_not_retried(self, opener):
         for status, expected in ((400, "request_rejected"), (401, "authentication_failed"),
+                                 (402, "payment_required"),
                                  (429, "rate_limited"), (503, "provider_unavailable")):
             with self.subTest(status=status):
                 opener.return_value.open.side_effect = HTTPError(CLOUDRU_BASE_URL, status,
                     "synthetic private provider message", {}, None)
                 with self.assertRaisesRegex(LLMError, f"^{expected}$"):
                     LLMClient(self.cloudru_config(retries=0)).complete_json("JSON", {})
-        self.assertEqual(opener.return_value.open.call_count, 4)
+        self.assertEqual(opener.return_value.open.call_count, 5)
 
     @override_settings(AI_ENABLED=True, AI_BASE_URL="https://test/v1", AI_API_KEY="secret", AI_MODEL="one", AI_TIMEOUT=999, AI_RETRIES=99)
     def test_server_config_bounded(self):

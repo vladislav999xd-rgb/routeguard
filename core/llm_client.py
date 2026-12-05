@@ -224,6 +224,7 @@ class LLMClient:
                                  max(extra, total - prompt - completion), details)
             except HTTPError as error:
                 code = ("authentication_failed" if error.code in {401, 403} else
+                        "payment_required" if error.code == 402 else
                         "request_rejected" if error.code in {400, 404, 422} else
                         "rate_limited" if error.code == 429 else "provider_unavailable")
                 if error.code not in {429, 502, 503} or attempt == attempts:

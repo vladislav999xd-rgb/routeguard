@@ -81,6 +81,7 @@ class AIServicesTests(TestCase):
         study = self.study()
         first = generate(self.workspace, self.user, "extraction", study)
         self.assertEqual(first.status, "rejected")
+        self.assertEqual(first.error_code, "connection_failed")
         self.assertGreater(AIBudget.objects.get(pk="project").reserved_tokens, 0)
         self.assertEqual(generate(self.workspace, self.user, "extraction", study).pk, first.pk)
         self.assertEqual(provider.call_count, 1)
