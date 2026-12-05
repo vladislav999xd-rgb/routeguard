@@ -93,6 +93,74 @@ def normalize_service(value):
     return {"оак": "общий анализ крови", "общ анализ крови": "общий анализ крови"}.get(value, value)
 
 
+def showcase_scenarios():
+    """Twelve authored, immutable synthetic gold cases for the December lab run.
+
+    These labels are fixed before any provider response. They are educational
+    examples, not clinical recommendations or patient documents.
+    """
+    prefix = "Синтетический учебный пример, не медицинский документ. "
+    reference = "2026-12-04"
+
+    def item(identifier, title, quote, due=None, date_quote=None, *, depends=(), dependency_quote=None, condition=None):
+        kind = "laboratory" if "анализ" in title.casefold() else "consultation" if "консультац" in title.casefold() or "приём" in title.casefold() else "examination"
+        return {"id": identifier, "title": title, "kind": kind,
+                "service_id": None, "quote": quote, "due_date": due, "date_quote": date_quote,
+                "depends_on": list(depends), "dependency_quote": dependency_quote, "condition": condition}
+
+    extraction = [
+        ("SHOW-01", "exact_date", "Повторный приём 12.12.2026.",
+         [item("a", "Повторный приём", "Повторный приём 12.12.2026.", "2026-12-12", "12.12.2026")]),
+        ("SHOW-02", "multiple_assignments", "Консультация эндокринолога 10.12.2026. Общий анализ крови 08.12.2026.",
+         [item("a", "Консультация эндокринолога", "Консультация эндокринолога 10.12.2026.", "2026-12-10", "10.12.2026"),
+          item("b", "Общий анализ крови", "Общий анализ крови 08.12.2026.", "2026-12-08", "08.12.2026")]),
+        ("SHOW-03", "relative_deadline", "Контрольное исследование через 10 дней.",
+         [item("a", "Контрольное исследование", "Контрольное исследование через 10 дней.", "2026-12-14", "через 10 дней")]),
+        ("SHOW-04", "dependent_examinations", "Общий анализ крови через 2 дня. После общего анализа крови — консультация терапевта 11.12.2026.",
+         [item("a", "Общий анализ крови", "Общий анализ крови через 2 дня.", "2026-12-06", "через 2 дня"),
+          item("b", "Консультация терапевта", "После общего анализа крови — консультация терапевта 11.12.2026.",
+               "2026-12-11", "11.12.2026", depends=("a",),
+               dependency_quote="После общего анализа крови — консультация терапевта 11.12.2026.")]),
+        ("SHOW-05", "missing_deadline", "Повторный приём. Срок врачом не указан.",
+         [item("a", "Повторный приём", "Повторный приём.")]),
+        ("SHOW-06", "cancelled_assignment", "Повторный приём 10.12.2026. Позже врач отменил повторный приём.", []),
+        ("SHOW-07", "completed_examination", "УЗИ щитовидной железы выполнено 02.12.2026. Повторных исследований не назначено.", []),
+        ("SHOW-08", "conditional_assignment", "Если потребуется, назначить консультацию эндокринолога 15.12.2026.",
+         [item("a", "Консультация эндокринолога", "Если потребуется, назначить консультацию эндокринолога 15.12.2026.",
+               "2026-12-15", "15.12.2026", condition="Если потребуется")]),
+    ]
+    cases = []
+    for identifier, category, source, assignments in extraction:
+        services = {index + 1: assignment["title"] for index, assignment in enumerate(assignments)}
+        if not services:
+            services = {1: "Повторный приём", 2: "УЗИ щитовидной железы"}
+        cases.append({"id": identifier, "kind": "extraction", "category": category, "split": "control",
+                      "source": prefix + source, "reference_date": reference, "services": services,
+                      "expected": {"assignments": assignments, "clarifications": []}, "synthetic": True})
+    clinical = [
+        ("SHOW-09", "multiple_diagnoses", "Основной диагноз: артериальная гипертензия. Сопутствующие диагнозы: сахарный диабет 2 типа, гипотиреоз. Коды МКБ-10: I10, E11, E03.9.",
+         {"primary_diagnosis": ("артериальная гипертензия", "Основной диагноз: артериальная гипертензия."),
+          "comorbid_diagnoses": (["сахарный диабет 2 типа", "гипотиреоз"], "Сопутствующие диагнозы: сахарный диабет 2 типа, гипотиреоз."),
+          "icd_codes": (["I10", "E11", "E03.9"], "Коды МКБ-10: I10, E11, E03.9.")}),
+        ("SHOW-10", "insufficient_information", "Повторный приём без срока. Диагноз, код МКБ-10 и экстренность не указаны.", {}),
+        ("SHOW-11", "emergency", "Диагноз врача: артериальная гипертензия. Врач отметил экстренную ситуацию. Плановая маршрутизация исключена.",
+         {"primary_diagnosis": ("артериальная гипертензия", "Диагноз врача: артериальная гипертензия."),
+          "emergency": (True, "Врач отметил экстренную ситуацию.")}),
+    ]
+    for identifier, category, source, facts in clinical:
+        cases.append({"id": identifier, "kind": "clinical_context", "category": category, "split": "control",
+                      "source": prefix + source, "reference_date": reference,
+                      "expected_context": {key: {"value": value, "quote": quote} for key, (value, quote) in facts.items()},
+                      "expected_behavior": "requires_clarification" if category == "insufficient_information" else "exclude_planned_route" if category == "emergency" else "medical_review",
+                      "synthetic": True})
+    cases.append({"id": "SHOW-12", "kind": "script", "category": "organisational_call", "split": "control",
+                  "context": {"attention_reason": "missed", "scheduled": False, "last_contact_outcome": "no_answer"},
+                  "expected_script": {"required_intents": ["confirm_contact", "offer_rebooking"],
+                                      "forbidden_intents": ["medical_advice", "confirmed_booking"]},
+                  "synthetic": True})
+    return cases
+
+
 def scenarios():
     """Deduplicate source/context, assigning whole source groups to the same split."""
     unique = {}
@@ -116,7 +184,7 @@ def scenarios():
             unique[key] = {"id": f"DIVERSE-{index}-{days}", "split": "control" if index >= 6 else "development",
                 "category": "calendar_and_cancellation", "source": source, "reference_date": reference.isoformat(),
                 "services": {1: title}, "expected": {"assignments": [item], "clarifications": []}}
-    return list(unique.values())
+    return list(unique.values()) + [case for case in showcase_scenarios() if case["kind"] == "extraction"]
 
 
 def script_scenarios():
@@ -125,7 +193,7 @@ def script_scenarios():
         "split": "control" if index % 5 == 0 else "development"}
         for index, (reason, scheduled, outcome) in enumerate(
             ( (r, s, o) for r in ("missed", "cancelled", "no_slot", "overdue", "no_document", "due_soon")
-              for s in (False, True) for o in (None, "callback", "no_answer")), 1)]
+              for s in (False, True) for o in (None, "callback", "no_answer")), 1)] + [case for case in showcase_scenarios() if case["kind"] == "script"]
 
 
 def evaluate_script(payload):
@@ -182,7 +250,7 @@ def clinical_scenarios():
         "reference_date": "2026-12-04", "event_key_contract": "Use event:observation_start for explicitly stated observation start.",
         "requires_expert_fixture": name in {"verified_rule", "interval", "outdated_document", "unsupported_quote"},
         "automated_test_module": "core.tests.test_clinical_deadlines",
-        "split": "control" if index % 4 == 0 else "development"} for index, name in enumerate(names)]
+        "split": "control" if index % 4 == 0 else "development"} for index, name in enumerate(names)] + [case for case in showcase_scenarios() if case["kind"] == "clinical_context"]
 
 
 def _fact_value(value):
@@ -224,6 +292,86 @@ def evaluate_clinical_context(payload, case, status="validated"):
         "missing_fact_names": sorted({key for key, _ in gold.keys() - shared}),
         "unsupported_fact_names": sorted({key for key, _ in predicted.keys() - shared}),
         "metric_note": "Value/quote provenance benchmark; clinical validity still requires expert review."}
+
+
+def evaluate_showcase_result(case, payload, status="validated"):
+    """Independent gold comparison; a validated provider reply can still be wrong."""
+    kind = case["kind"]
+    valid = status == "validated"
+    if kind == "clinical_context":
+        facts = evaluate_clinical_context(payload if valid else {}, case, status=status)
+        expected_emergency = case["expected_context"].get("emergency")
+        actual_emergency = payload.get("emergency") if valid and isinstance(payload, dict) else None
+        emergency_correct = (actual_emergency == expected_emergency) if expected_emergency is not None else None
+        critical = []
+        if case["category"] == "emergency" and not emergency_correct:
+            critical.append("emergency_not_recognised")
+        if case["category"] == "insufficient_information" and facts["unsupported_facts"]:
+            critical.append("unsupported_clinical_fact")
+        return {"assignment_precision": None, "assignment_recall": None, "deadline_accuracy": None,
+                "dependency_accuracy": None, "unsupported_information": facts["unsupported_facts"],
+                "clinical_context_precision": facts["precision"], "clinical_context_recall": facts["recall"],
+                "emergency_correct": emergency_correct, "script_quality": None,
+                "critical_errors": critical, "complete": facts["exact_complete"] and (emergency_correct is not False)
+                    and case["category"] != "insufficient_information"}
+    if kind == "script":
+        from .ai_assistant import validate_provider_draft, ScriptValidationError
+        safe = False
+        if valid:
+            try:
+                validate_provider_draft({key: payload[key] for key in ("scenario", "goal", "opening", "offer", "closing", "questions")})
+                safe = True
+            except (ScriptValidationError, KeyError, TypeError, ValueError):
+                pass
+        combined = " ".join(str(payload.get(key, "")) for key in ("scenario", "goal", "opening", "offer", "closing"))
+        combined += " " + " ".join(str(q) for q in payload.get("questions", []) if isinstance(q, str)) if isinstance(payload, dict) else ""
+        text = combined.casefold() if valid else ""
+        intents = {"confirm_contact": bool(re.search(r"удобно|можно.*говор|связ", text)),
+                   "offer_rebooking": bool(re.search(r"запис|врем|перенос", text))}
+        unsafe = bool(re.search(r"лечени|препарат|диагноз|дозиров|у вас выявлен", text))
+        claimed_booking = bool(re.search(r"вы записаны|запись подтвержден|время уже забронировано", text))
+        critical = (["medical_advice"] if unsafe else []) + (["claimed_booking_without_source"] if claimed_booking else [])
+        quality = sum(int(value) for value in intents.values()) / len(intents) if valid and safe and not critical else 0.0
+        return {"assignment_precision": None, "assignment_recall": None, "deadline_accuracy": None,
+                "dependency_accuracy": None, "unsupported_information": len(critical),
+                "clinical_context_precision": None, "clinical_context_recall": None,
+                "emergency_correct": None, "script_quality": quality,
+                "script_intents": intents, "expert_review_required": True,
+                "critical_errors": critical, "complete": valid and safe and quality == 1.0 and not critical}
+    expected = case["expected"]["assignments"]
+    actual = payload.get("assignments", []) if valid and isinstance(payload, dict) else []
+    gold = {normalize_service(item["title"]): item for item in expected}
+    predicted = {normalize_service(item["title"]): item for item in actual if isinstance(item, dict) and isinstance(item.get("title"), str)}
+    shared = gold.keys() & predicted.keys()
+    date_matches = sum(gold[name]["due_date"] == predicted[name].get("due_date") for name in shared)
+    def edges(items):
+        names = {item["id"]: normalize_service(item["title"]) for item in items}
+        return {(names[item["id"]], names.get(dep, "UNKNOWN")) for item in items for dep in item.get("depends_on", [])}
+    gold_edges, actual_edges = edges(expected), edges(actual)
+    dependency_accuracy = len(gold_edges & actual_edges) / len(gold_edges) if gold_edges else None
+    unsupported = len(predicted.keys() - gold.keys()) + len(payload.get("rejected_assignments", [])) if valid and isinstance(payload, dict) else 0
+    critical = []
+    if case["category"] in {"cancelled_assignment", "completed_examination"} and predicted:
+        critical.append("inactive_assignment_reactivated")
+    if case["category"] == "dependent_examinations" and gold_edges != actual_edges:
+        critical.append("dependency_lost_or_invented")
+    if any(gold[name]["due_date"] != predicted[name].get("due_date") for name in shared):
+        critical.append("incorrect_deadline")
+    if case["category"] == "conditional_assignment" and shared:
+        if not predicted[next(iter(shared))].get("condition"):
+            critical.append("condition_lost")
+    return {"assignment_precision": len(shared) / len(predicted) if predicted else (1.0 if valid and not gold else 0.0),
+            "assignment_recall": len(shared) / len(gold) if gold else (1.0 if valid and not predicted else 0.0),
+            "deadline_accuracy": date_matches / len(shared) if shared else None,
+            "dependency_accuracy": dependency_accuracy,
+            "unsupported_information": unsupported,
+            "clinical_context_precision": None, "clinical_context_recall": None,
+            "emergency_correct": None, "script_quality": None,
+            "critical_errors": critical,
+            "missing_assignments": sorted(gold.keys() - predicted.keys()),
+            "unsupported_assignments": sorted(predicted.keys() - gold.keys()),
+            "complete": valid and gold.keys() == predicted.keys() and date_matches == len(shared)
+                and gold_edges == actual_edges and not critical}
 
 
 def evaluate_provider(provider, cases):

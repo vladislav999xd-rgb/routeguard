@@ -1,5 +1,5 @@
 from django.test import SimpleTestCase
-from core.ai_lab import scenarios, normalize_service, script_scenarios, evaluate_script, clinical_scenarios, evaluate_clinical_context
+from core.ai_lab import scenarios, normalize_service, script_scenarios, evaluate_script, clinical_scenarios, evaluate_clinical_context, showcase_scenarios, evaluate_showcase_result
 from core.ai_extraction import validate_clinical_context
 from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
@@ -17,6 +17,39 @@ from copy import deepcopy
 
 
 class LabTests(SimpleTestCase):
+    def test_showcase_gold_has_twelve_distinct_fixed_cases_and_valid_clinical_quotes(self):
+        cases = showcase_scenarios()
+        self.assertEqual([case["id"] for case in cases], [f"SHOW-{i:02}" for i in range(1, 13)])
+        self.assertEqual([case["kind"] for case in cases].count("extraction"), 8)
+        self.assertEqual([case["kind"] for case in cases].count("clinical_context"), 3)
+        self.assertEqual(cases[-1]["kind"], "script")
+        self.assertEqual(len({case.get("source", case["id"]) for case in cases}), 12)
+        for case in cases:
+            if case["kind"] == "clinical_context":
+                validate_clinical_context(case["expected_context"], case["source"])
+            if case["kind"] == "extraction":
+                for item in case["expected"]["assignments"]:
+                    self.assertIn(item["quote"], case["source"])
+        self.assertEqual(cases[10]["expected_context"]["emergency"]["value"], True)
+
+    def test_showcase_metrics_do_not_confuse_validation_with_truth(self):
+        cases = {case["id"]: case for case in showcase_scenarios()}
+        exact = evaluate_showcase_result(cases["SHOW-01"], cases["SHOW-01"]["expected"])
+        self.assertTrue(exact["complete"])
+        self.assertIsNone(exact["dependency_accuracy"])
+        wrong = deepcopy(cases["SHOW-01"]["expected"])
+        wrong["assignments"][0]["due_date"] = "2026-12-13"
+        score = evaluate_showcase_result(cases["SHOW-01"], wrong)
+        self.assertFalse(score["complete"])
+        self.assertIn("incorrect_deadline", score["critical_errors"])
+        cancelled = deepcopy(cases["SHOW-06"]["expected"])
+        cancelled["assignments"] = deepcopy(cases["SHOW-01"]["expected"]["assignments"])
+        self.assertIn("inactive_assignment_reactivated", evaluate_showcase_result(cases["SHOW-06"], cancelled)["critical_errors"])
+        emergency = evaluate_showcase_result(cases["SHOW-11"], {}, "rejected")
+        self.assertFalse(emergency["complete"])
+        self.assertIn("emergency_not_recognised", emergency["critical_errors"])
+        self.assertIsNone(emergency["assignment_precision"])
+
     def test_control_has_no_source_duplicates(self):
         cases = scenarios()
         self.assertGreaterEqual(len(cases), 100)
@@ -83,6 +116,60 @@ class LabTests(SimpleTestCase):
 
 
 class ScriptExperimentTests(TestCase):
+    @override_settings(AI_ENABLED=True, AI_MODEL="mock", AI_SCRIPT_MODEL="mock",
+        AI_ALLOWED_MODELS=("mock",), AI_DAILY_TOKEN_BUDGET=1000000, AI_PROJECT_TOKEN_BUDGET=1000000)
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_showcase_script_uses_authored_lab_context(self, transport):
+        workspace = create_demo_workspace()
+        user = get_user_model().objects.create_user("showcase-script", is_staff=True)
+        Membership.objects.create(workspace=workspace, user=user, role="admin")
+        transport.return_value = SimpleNamespace(payload={"scenario": "Пропущенный визит", "goal": "Помочь повторно записаться",
+            "opening": "Здравствуйте. Удобно сейчас говорить?", "questions": ["Какое время вам удобно?"],
+            "offer": "Можем помочь подобрать время записи.", "closing": "Спасибо."},
+            prompt_tokens=30, completion_tokens=20, additional_tokens=0, usage_details={}, model="mock", attempts=1)
+        row = generate(workspace, user, "lab_script", SimpleNamespace(pk="SHOW-12"))
+        self.assertEqual(row.status, "validated")
+        self.assertEqual(row.kind, "lab_script")
+        self.assertIsNone(row.route_id)
+        self.assertEqual(transport.call_count, 1)
+
+    @override_settings(AI_ENABLED=True, AI_MODEL="mock", AI_ALLOWED_MODELS=("mock",),
+        AI_PROJECT_TOKEN_BUDGET=100000000, AI_DAILY_TOKEN_BUDGET=100000000)
+    @patch("core.management.commands.compare_ai_models.generate")
+    def test_showcase_cap_and_selection_record_skips_without_extra_calls(self, transport):
+        workspace = create_demo_workspace()
+        user = get_user_model().objects.create_user("showcase-lab", is_staff=True)
+        Membership.objects.create(workspace=workspace, user=user, role="admin")
+        transport.return_value = SimpleNamespace(pk=17, status="rejected", result={}, input_tokens=0,
+            output_tokens=0, additional_tokens=0, estimated_cost=0, duration_ms=1)
+        ids = [f"SHOW-{index:02}" for index in (1, 2, 3, 4, 5, 6, 9, 10, 11, 12)]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "showcase.json"
+            call_command("compare_ai_models", workspace=str(workspace.pk), username=user.username,
+                models=["mock"], kind="showcase", case_ids=ids, max_requests=10,
+                execute=True, approve_expenses=True, output=str(path), stdout=StringIO())
+            report = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(transport.call_count, 10)
+            self.assertEqual(report["summary"]["requests_attempted"], 10)
+            self.assertEqual(report["summary"]["skipped_cases"], 2)
+            self.assertEqual({r["case_id"] for r in report["records"] if r["status"] == "skipped"}, {"SHOW-07", "SHOW-08"})
+            self.assertTrue(all(r["expected"] is not None and r["actual"] is None for r in report["records"] if r["status"] == "skipped"))
+            self.assertIn("SHOW-11", {row["case_id"] for row in report["summary"]["quality"]["critical_errors"]})
+
+    @override_settings(AI_ENABLED=False, AI_MODEL="mock", AI_ALLOWED_MODELS=("mock",))
+    def test_showcase_preflight_rejects_bad_ids_and_nonpositive_cap(self):
+        workspace = create_demo_workspace()
+        user = get_user_model().objects.create_user("showcase-estimate", is_staff=True)
+        Membership.objects.create(workspace=workspace, user=user, role="admin")
+        for extra in ({"case_ids": ["SHOW-01", "SHOW-01"]}, {"case_ids": ["UNKNOWN"]}, {"max_requests": 0}, {"max_requests": 13}):
+            with self.assertRaises(CommandError):
+                call_command("compare_ai_models", workspace=str(workspace.pk), username=user.username,
+                    models=["mock"], kind="showcase", stdout=StringIO(), **extra)
+        output = StringIO()
+        call_command("compare_ai_models", workspace=str(workspace.pk), username=user.username,
+            models=["mock"], kind="showcase", max_requests=3, stdout=output)
+        self.assertEqual(json.loads(output.getvalue())["requests"], 3)
+
     @override_settings(AI_PROVIDER="cloudru", AI_MODEL="GigaChat/GigaChat-4-708B-A41",
         AI_ALLOWED_MODELS=("GigaChat/GigaChat-4-708B-A41",), AI_ENABLED=False)
     @patch("core.management.commands.compare_ai_models.generate")
