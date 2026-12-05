@@ -3,9 +3,9 @@ import { expect, test } from '@playwright/test'
 test('authorized synthetic AI workflow uses explicit actions and reviewed drafts', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'The mocked authorized workflow runs once.')
   const writes: string[] = []
-  const source = 'Повторный приём через 14 дней.'
+  const source = 'Повторный приём через 14 дней. Экстренных состояний нет.'
   const assistant = { scenario: 'Повторная запись', goal: 'Помочь записаться', opening: 'Здравствуйте.', questions: ['Удобно говорить?'], offer: 'Предложить время', closing: 'До свидания.', disclaimer: 'Организационный сценарий', source: 'template', review_required: false, next_task: null }
-  const assignment = { id: 'a1', title: 'Повторный приём', kind: 'follow_up', service_id: 1, quote: source, due_date: '2026-12-18', date_quote: 'через 14 дней', depends_on: [], dependency_quote: null, condition: null }
+  const assignment = { id: 'a1', title: 'Повторный приём', kind: 'follow_up', service_id: 1, quote: 'Повторный приём через 14 дней.', due_date: '2026-12-18', date_quote: 'через 14 дней', depends_on: [], dependency_quote: null, condition: null }
   const route = { id: 1, patient_id: 1, patient_code: 'P001', patient_name: 'Тестовый Пациент', study_id: 1, study_type: 'Демонстрация', study_date: '2026-12-04', status: 'active', status_label: 'В работе', due_date: '2026-12-18', assignee: null, assignee_name: null, next_step: null, priority: {level: 'low', label:'Планово', score:0, reason:'Плановый срок'}, steps: [], tasks: [], events: [], comments: [], contacts: [], conclusion: source, call_assistant: assistant }
   await page.route('**/api/**', async (request) => {
     const path = new URL(request.request().url()).pathname
@@ -20,6 +20,7 @@ test('authorized synthetic AI workflow uses explicit actions and reviewed drafts
     else if (path === '/api/ai/') data = {enabled:true,provider:'test',model:'test-only',budget:1000,used_tokens:0,reserved_tokens:0,services:[{id:1,name:'Повторный приём'}],connection:{configured:true},history:[]}
     else if (path === '/api/ai/patient/1/study/') { expect(request.request().postDataJSON().case_id).toBe('with_dates'); data = {id:2,conclusion:source} }
     else if (path === '/api/ai/study/2/extract/') data = {id:10,status:'validated',result:{assignments:[assignment],clarifications:[]}}
+    else if (path === '/api/ai/study/2/clinical-context/') data = {id:13,status:'validated',result:{emergency:{value:false,quote:'Экстренных состояний нет.'}}}
     else if (path === '/api/ai/generations/10/review/') { expect(request.request().postDataJSON().confirmed).toBe(true); data = {route_id:2,status:'draft'} }
     else if (path === '/api/ai/route/1/script/') data = {id:11,status:'validated',result:{...assistant,source:'provider_draft',opening:'Здравствуйте. Это проверяемый черновик.'}}
     else if (path === '/api/ai/generations/11/approve-script/') { expect(request.request().postDataJSON().confirmed).toBe(true);data = {id:11,status:'validated',reviewed_at:'2026-12-04T10:00:00Z',reviewed_by:'Демонстратор',result:{...assistant,source:'provider_draft',opening:'Здравствуйте. Это проверяемый черновик.'}} }
@@ -48,7 +49,9 @@ test('authorized synthetic AI workflow uses explicit actions and reviewed drafts
   await analysis.getByRole('button',{name:'Извлечь назначения'}).click()
   await expect(analysis.getByRole('button',{name:'Создать проверенный черновик маршрута'})).toBeDisabled()
   await analysis.getByLabel('Я проверил назначения, цитаты, сроки и зависимости').check()
+  await expect(analysis.getByRole('button',{name:'Создать проверенный черновик маршрута'})).toBeDisabled()
+  await analysis.getByRole('button',{name:'Извлечь клинический контекст'}).click()
   await analysis.getByRole('button',{name:'Создать проверенный черновик маршрута'}).click()
   await expect(analysis.getByRole('link',{name:'Открыть черновик маршрута'})).toHaveAttribute('href','/app/routes/2')
-  expect(writes).toEqual(['/api/ai/probe/','/api/ai/route/1/script/','/api/ai/generations/11/approve-script/','/api/ai/patient/1/study/','/api/ai/study/2/extract/','/api/ai/generations/10/review/'])
+  expect(writes).toEqual(['/api/ai/probe/','/api/ai/route/1/script/','/api/ai/generations/11/approve-script/','/api/ai/patient/1/study/','/api/ai/study/2/extract/','/api/ai/study/2/clinical-context/','/api/ai/generations/10/review/'])
 })

@@ -17,6 +17,7 @@ test('synthetic no-deadline route requires explicit simulated medical review', a
     else if(path==='/api/ai/catalog/')data={results:[{id:'with_dates',title:'Со сроками',source},{id:'without_dates',title:'Назначение без срока',source}]}
     else if(path==='/api/ai/patient/1/study/'){expect(route.request().postDataJSON().case_id).toBe('without_dates');data={id:2,conclusion:source}}
     else if(path==='/api/ai/study/2/extract/')data={id:10,status:'validated',result:{assignments:[item],warnings:['follow-up: missing_deadline'],clarifications:[]}}
+    else if(path==='/api/ai/study/2/clinical-context/')data={id:11,status:'validated',result:{emergency:{value:false,quote:'Экстренных состояний нет.'}}}
     else if(path==='/api/ai/generations/10/deadlines/')data={results:[proposal]}
     else if(path==='/api/ai/deadlines/20/approve/'){
       expect(route.request().postDataJSON()).toEqual({selected_date:'2026-12-10',simulation:true})
@@ -32,6 +33,7 @@ test('synthetic no-deadline route requires explicit simulated medical review', a
   await workflow.getByLabel('Учебное заключение').selectOption('without_dates')
   await workflow.getByRole('button',{name:'Подготовить синтетическое заключение'}).click()
   await workflow.getByRole('button',{name:'Извлечь назначения',exact:true}).click()
+  await workflow.getByRole('button',{name:'Извлечь клинический контекст'}).click()
   const create=workflow.getByRole('button',{name:'Создать проверенный черновик маршрута'})
   await workflow.getByLabel('Я проверил назначения, цитаты, сроки и зависимости').check()
   await expect(create).toBeDisabled()
@@ -45,5 +47,5 @@ test('synthetic no-deadline route requires explicit simulated medical review', a
   await expect(create).toBeEnabled()
   await create.click()
   await expect(workflow.getByRole('link',{name:'Открыть черновик маршрута'})).toHaveAttribute('href','/app/routes/2')
-  expect(writes).toHaveLength(5)
+  expect(writes).toHaveLength(6)
 })
