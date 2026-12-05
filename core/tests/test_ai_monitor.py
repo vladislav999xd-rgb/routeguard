@@ -6,6 +6,7 @@ from django.test import TestCase
 from core.ai_monitor import monitor_route
 from core.ai_services import create_synthetic_study, review, synthetic_source, extraction_source_hash
 from core.ai_extraction import validate_extraction
+from core.clinical_deadlines import checksum
 from core.exceptions import DomainError
 from core.models import AIGeneration, Membership, Patient, Route, RouteStep, Service, Task, Workspace
 
@@ -49,6 +50,7 @@ class AIMonitorTests(TestCase):
 
     def test_review_creates_parallel_draft_and_is_idempotent(self):
         self.route.delete()
+        self.study = create_synthetic_study(self.workspace, self.patient.pk, "with_dates")
         user = get_user_model().objects.create_user(username="demonstrator", is_staff=True)
         Membership.objects.create(workspace=self.workspace, user=user, role="admin")
         item = {"id": "a", "title": self.service.name, "service_id": self.service.pk,
@@ -59,6 +61,10 @@ class AIMonitorTests(TestCase):
                                     {self.service.pk: self.service.name}, self.study.study_date)
         row = AIGeneration.objects.create(workspace=self.workspace, user=user, study=self.study,
                     kind="extraction", fingerprint="a" * 64, status="validated", result=result, source_hash=extraction_source_hash(self.study))
+        AIGeneration.objects.create(workspace=self.workspace, user=user, study=self.study,
+                    kind="clinical_context", fingerprint="c" * 64, status="validated",
+                    source_hash=checksum(self.study.conclusion),
+                    result={"emergency":{"value":False,"quote":"Экстренных состояний нет."}})
         route = review(self.workspace, user, row.pk, [item])
         self.assertEqual(route.status, "draft")
         self.assertEqual(route.steps.get().predecessor_sequences, [])

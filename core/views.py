@@ -21,7 +21,7 @@ from .demo import create_demo_workspace
 from .exceptions import DomainError
 from .models import Appointment, Comment, ContactResult, Document, Employee, Membership, Patient, Route, RouteStep, ScheduleSlot, Study, Task, Workspace
 from .serializers import EmployeeSerializer, PatientDetailSerializer, PatientListSerializer, RouteDetailSerializer, RouteListSerializer, SlotSerializer, TaskSerializer
-from .services import add_document, assign_route, author_name, audit, book_slot, complete_step, confirm_route, create_approved_demo_route, ensure_follow_up_task, patient_operational_info, priority_info, public_demo_route_plans, register_patient, save_contact
+from .services import add_document, assign_route, author_name, audit, book_slot, clinical_slot_bounds, complete_step, confirm_route, create_approved_demo_route, ensure_follow_up_task, patient_operational_info, priority_info, public_demo_route_plans, register_patient, request_slot_task, save_contact
 from .workspace import cleanup_expired_demo_workspaces, get_workspace
 
 
@@ -350,6 +350,14 @@ def step_book(request, step_id):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+def step_no_slot(request, step_id):
+    workspace = get_workspace(request)
+    task = request_slot_task(workspace, step_id, request.user)
+    return Response({"task_id": task.pk, "status": task.status}, status=201)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
 def step_complete(request, step_id):
     workspace = get_workspace(request)
     complete_step(workspace, step_id, request.user)
@@ -419,6 +427,15 @@ def route_contact(request, route_id):
 def schedule(request):
     workspace = get_workspace(request)
     queryset = ScheduleSlot.objects.filter(workspace=workspace).select_related("service", "specialist", "facility")
+    step_id = request.query_params.get("step")
+    if step_id is not None:
+        if not step_id.isdecimal():
+            raise DomainError("Укажите корректный шаг для подбора слотов.")
+        step = get_object_or_404(RouteStep, workspace=workspace, pk=step_id)
+        earliest, latest = clinical_slot_bounds(workspace, step)
+        queryset = queryset.filter(service=step.service, starts_at__date__lte=latest)
+        if earliest:
+            queryset = queryset.filter(starts_at__date__gte=earliest)
     for field in ("service", "facility", "specialist", "status"):
         value = request.query_params.get(field)
         if value:
@@ -521,7 +538,9 @@ def demo_reset(request):
     workspace = get_workspace(request)
     if workspace.kind != Workspace.Kind.DEMO:
         raise DomainError("Сброс доступен только в деморежиме.", status_code=403)
-    workspace.delete()
+    from .workspace import delete_demo_workspace
+    if not delete_demo_workspace(workspace):
+        raise DomainError("Перед сбросом сохраните базу КР и завершите сверку расходов ИИ.", status_code=409)
     fresh = create_demo_workspace()
     request.session["routeguard_workspace_id"] = str(fresh.id)
     return Response(session_payload(request, fresh))

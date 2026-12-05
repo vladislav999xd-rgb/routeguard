@@ -72,7 +72,7 @@ def validate_context(context, source):
     return values
 
 
-def search_guidelines(workspace, query, diagnosis_codes=None):
+def search_guidelines(workspace, query, diagnosis_codes=None, *, limit=20):
     """Lexical RAG retrieval. Only expert-verified current local sources are retrievable."""
     qs = GuidelineDocument.objects.filter(workspace=workspace, current=True, expert_verified=True)
     terms = [t for t in query.split() if len(t) > 2][:12]
@@ -86,8 +86,12 @@ def search_guidelines(workspace, query, diagnosis_codes=None):
     if connection.vendor == "postgresql":
         from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
         vector = SearchVector("title", "source_text", config="russian")
-        return qs.annotate(rank=SearchRank(vector, SearchQuery(query, config="russian"))).filter(condition | Q(rank__gt=0)).distinct().order_by("-rank")[:20]
-    return qs.filter(condition).distinct()[:20]
+        matches = qs.annotate(rank=SearchRank(vector, SearchQuery(query, config="russian"))).filter(condition | Q(rank__gt=0)).distinct().order_by("-rank")
+    else:
+        matches = qs.filter(condition).distinct()
+    # Display searches may be capped. A safety decision must inspect every matching
+    # document, otherwise the twenty-first rule could silently contradict the first.
+    return matches[:limit] if limit is not None else matches
 
 
 def validate_rule(rule):
@@ -166,7 +170,7 @@ def determine_deadline(workspace, source, reference_date, assignment, context):
             result["missing_information"] = issues or ["icd_codes_or_verified_diagnosis_mapping"]
             return result, None
     candidates, missing = [], set()
-    evidence_ids = list(search_guidelines(workspace, str(assignment.get("title", "")), codes).values_list("id", flat=True))
+    evidence_ids = list(search_guidelines(workspace, str(assignment.get("title", "")), codes, limit=None).values_list("id", flat=True))
     rules = ClinicalDeadlineRule.objects.filter(workspace=workspace, guideline_id__in=evidence_ids, expert_verified=True, guideline__current=True, guideline__expert_verified=True).select_related("guideline")
     for rule in rules:
         if rule.assignment_kind != assignment.get("kind") or not equivalent_service(workspace, rule.service_name, str(assignment.get("title", ""))):
@@ -177,14 +181,18 @@ def determine_deadline(workspace, source, reference_date, assignment, context):
             validate_rule(rule)
         except DomainError:
             continue
+        # A known mismatch eliminates a rule. Missing facts on a rule that could
+        # still apply are a medical clarification, even when another rule matches.
+        if "age_category" in facts and facts["age_category"] != rule.guideline.age_category:
+            continue
+        if any(key in facts and facts[key] != value for key, value in rule.conditions.items()):
+            continue
+        if any(key in facts and facts[key] == value for key, value in rule.exclusions.items()):
+            continue
         required = set(rule.required_information) | set(rule.conditions) | set(rule.exclusions) | {"age_category", rule.reference_event}
         absent = required - facts.keys()
         missing.update(absent)
         if absent:
-            continue
-        if facts["age_category"] != rule.guideline.age_category:
-            continue
-        if any(facts[k] != v for k, v in rule.conditions.items()) or any(facts[k] == v for k, v in rule.exclusions.items()):
             continue
         try:
             start = parse_documented_date(facts[rule.reference_event])
@@ -194,8 +202,12 @@ def determine_deadline(workspace, source, reference_date, assignment, context):
             missing.add(rule.reference_event)
             continue
         candidates.append((rule, start, earliest, latest))
-    if len(candidates) != 1:
-        result["missing_information"] = sorted(missing) or ["conflicting_rules" if len(candidates) > 1 else "verified_applicable_rule"]
+    if len(candidates) != 1 or missing:
+        result["missing_information"] = sorted(missing)
+        if len(candidates) > 1:
+            result["missing_information"].append("conflicting_rules")
+        if not result["missing_information"]:
+            result["missing_information"] = ["verified_applicable_rule"]
         return result, None
     rule, start, earliest, latest = candidates[0]
     return {**result, "deadline_source": "clinical_guideline", "reference_event": rule.reference_event,
@@ -222,6 +234,11 @@ def approve_deadline(workspace, user, proposal_id, selected_date=None, simulatio
     proposal = ClinicalDeadlineProposal.objects.select_for_update(of=("self",)).filter(pk=proposal_id, workspace=workspace).select_related("study", "step__route").first()
     if proposal is None:
         raise DomainError("Предложение не найдено.", status_code=404)
+    if proposal.reviewed_at is not None or ClinicalDeadlineProposal.objects.filter(
+        workspace=workspace, study=proposal.study, assignment_id=proposal.assignment_id,
+        reviewed_at__isnull=False, pk__gt=proposal.pk,
+    ).exists():
+        raise DomainError("Предложение уже утверждено или пересмотрено; создайте новое основание.", status_code=409)
     if not user.is_authenticated or not user.is_active:
         raise DomainError("Требуется медицинский специалист.", status_code=403)
     simulated = simulation is True and workspace.kind == Workspace.Kind.DEMO and user.is_staff and Membership.objects.filter(workspace=workspace, user=user, role="admin").exists()
@@ -231,7 +248,9 @@ def approve_deadline(workspace, user, proposal_id, selected_date=None, simulatio
         raise DomainError("Исходное заключение изменилось; требуется повторная проверка.")
     fresh, rule = determine_deadline(workspace, proposal.study.conclusion, proposal.study.study_date, proposal.assignment, proposal.clinical_context)
     stored = {k: v for k, v in proposal.result.items() if k != "selected_date"}
-    if fresh != {**stored, "approval_status": fresh["approval_status"]} or fresh["deadline_source"] == "unknown":
+    if (fresh != {**stored, "approval_status": fresh["approval_status"]}
+            or fresh["deadline_source"] == "unknown"
+            or fresh["applicability_status"] not in {"applicable", "physician_specified"}):
         raise DomainError("Основание или применимость изменились; требуется повторный расчёт.")
     if selected_date is not None:
         try:
@@ -256,30 +275,96 @@ def approved_deadline_for_assignment(workspace, study, assignment):
     """Resolve only an explicitly chosen, medically approved date; never pick a range edge."""
     rows = ClinicalDeadlineProposal.objects.filter(workspace=workspace, study=study,
         assignment_id=assignment["id"], reviewed_at__isnull=False).order_by("-id")
-    for row in rows:
-        if row.source_hash != checksum(study.conclusion) or row.assignment != assignment:
-            continue
-        status = row.result.get("approval_status")
-        if status not in {"medical_approved", "simulated_medical_approval"}:
-            continue
-        if status == "simulated_medical_approval" and workspace.kind != "demo":
-            continue
-        if not row.reviewed_by_id or not row.reviewed_by.is_active:
-            continue
-        if status == "medical_approved" and not MedicalReviewer.objects.filter(workspace=workspace, user=row.reviewed_by, verified=True).exclude(verification_reference="").exists():
-            continue
-        if status == "simulated_medical_approval":
-            from .models import Membership
-            if not row.reviewed_by.is_staff or not Membership.objects.filter(workspace=workspace, user=row.reviewed_by, role="admin").exists():
-                continue
-        selected = row.result.get("selected_date")
-        if not selected:
-            continue
-        fresh, _ = determine_deadline(workspace, study.conclusion, study.study_date, assignment, row.clinical_context)
-        stored = {k: v for k, v in row.result.items() if k != "selected_date"}
-        if fresh != {**stored, "approval_status": fresh["approval_status"]}:
-            continue
+    # A later reviewed decision supersedes the earlier one. Falling back after
+    # revocation or a changed source would silently restore a stale deadline.
+    row = rows.first()
+    if row is None or row.source_hash != checksum(study.conclusion) or row.assignment != assignment:
+        return None
+    status = row.result.get("approval_status")
+    if status not in {"medical_approved", "simulated_medical_approval"}:
+        return None
+    if status == "simulated_medical_approval" and workspace.kind != "demo":
+        return None
+    if not row.reviewed_by_id or not row.reviewed_by.is_active:
+        return None
+    if status == "medical_approved" and not MedicalReviewer.objects.filter(workspace=workspace, user=row.reviewed_by, verified=True).exclude(verification_reference="").exists():
+        return None
+    if status == "simulated_medical_approval":
+        from .models import Membership
+        if not row.reviewed_by.is_staff or not Membership.objects.filter(workspace=workspace, user=row.reviewed_by, role="admin").exists():
+            return None
+    selected = row.result.get("selected_date")
+    if not selected:
+        return None
+    fresh, _ = determine_deadline(workspace, study.conclusion, study.study_date, assignment, row.clinical_context)
+    history_fields = {"selected_date", "revision_reason", "supersedes", "previous_selected_date"}
+    stored = {k: v for k, v in row.result.items() if k not in history_fields}
+    if fresh != {**stored, "approval_status": fresh["approval_status"]}:
+        return None
+    try:
         chosen = date.fromisoformat(selected)
         if date.fromisoformat(fresh["earliest_date"]) <= chosen <= date.fromisoformat(fresh["latest_date"]):
             return selected
+    except (TypeError, ValueError):
+        pass
     return None
+
+
+@transaction.atomic
+def revise_clinical_deadline(workspace, user, proposal_id, selected_date, reason, *, simulation=False):
+    """Append a medically reviewed revision; leave the previous decision intact."""
+    from .models import Appointment, Membership, Route, RouteStep, Workspace
+    from .services import audit
+
+    if not user.is_authenticated or not user.is_active:
+        raise DomainError("Требуется медицинский специалист.", status_code=403)
+    simulated = (simulation is True and workspace.kind == Workspace.Kind.DEMO and user.is_staff
+                 and Membership.objects.filter(workspace=workspace, user=user, role="admin").exists())
+    if not simulated and not MedicalReviewer.objects.filter(workspace=workspace, user=user, verified=True).exclude(verification_reference="").exists():
+        raise DomainError("Изменить клинический срок может только проверенный медицинский специалист.", status_code=403)
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
+        raise DomainError("Укажите основание изменения клинического срока.")
+    proposal = ClinicalDeadlineProposal.objects.filter(workspace=workspace, pk=proposal_id).select_related("step__route", "study").first()
+    if proposal is None or proposal.step_id is None or proposal.step.workspace_id != workspace.pk:
+        raise DomainError("Связанное предложение не найдено.", status_code=404)
+    route = Route.objects.select_for_update().get(pk=proposal.step.route_id, workspace=workspace)
+    step = RouteStep.objects.select_for_update().get(pk=proposal.step_id, workspace=workspace, route=route)
+    proposal = ClinicalDeadlineProposal.objects.select_for_update(of=("self",)).get(pk=proposal_id, workspace=workspace)
+    if route.status != Route.Status.ACTIVE or step.status != RouteStep.Status.PENDING:
+        raise DomainError("Изменять можно только ожидающий шаг активного маршрута.")
+    if Appointment.objects.filter(workspace=workspace, step=step, status=Appointment.Status.SCHEDULED).exists():
+        raise DomainError("Сначала отмените существующую запись, затем согласуйте новый срок.")
+    latest = ClinicalDeadlineProposal.objects.filter(workspace=workspace, step=step, reviewed_at__isnull=False).order_by("-id").first()
+    if latest is None or latest.pk != proposal.pk or not proposal.reviewed_at:
+        raise DomainError("Предложение уже пересмотрено или не было утверждено.", status_code=409)
+    if approved_deadline_for_assignment(workspace, proposal.study, proposal.assignment) != step.due_date.isoformat():
+        raise DomainError("Срок утратил подтверждение; требуется новое предложение.", status_code=409)
+    fresh, rule = determine_deadline(workspace, proposal.study.conclusion, proposal.study.study_date,
+                                     proposal.assignment, proposal.clinical_context)
+    if fresh["deadline_source"] != "clinical_guideline" or fresh["applicability_status"] != "applicable":
+        raise DomainError("Для пересмотра требуется действующее проверенное клиническое правило.")
+    try:
+        chosen = date.fromisoformat(selected_date)
+        if not date.fromisoformat(fresh["earliest_date"]) <= chosen <= date.fromisoformat(fresh["latest_date"]):
+            raise ValueError
+    except (TypeError, ValueError):
+        raise DomainError("Выберите дату внутри подтверждённого клинического интервала.") from None
+    if chosen == step.due_date:
+        raise DomainError("Новая дата совпадает с текущей.")
+    revised = ClinicalDeadlineProposal.objects.create(
+        workspace=workspace, study=proposal.study, step=step,
+        assignment_id=proposal.assignment_id, source_hash=checksum(proposal.study.conclusion),
+        assignment=proposal.assignment, clinical_context=proposal.clinical_context, rule=rule,
+        result={**fresh, "approval_status": "simulated_medical_approval" if simulated else "medical_approved",
+                "selected_date": selected_date, "revision_reason": reason.strip(),
+                "supersedes": proposal.pk,
+                "previous_selected_date": step.due_date.isoformat()},
+        reviewed_by=user, reviewed_at=timezone.now(),
+    )
+    step.due_date = chosen
+    step.save(update_fields=["due_date"])
+    route.due_date = max(route.steps.values_list("due_date", flat=True))
+    route.save(update_fields=["due_date"])
+    audit(workspace, route, "clinical_deadline_revised",
+          f"Клинический срок изменён по медицинскому согласованию: {reason.strip()}", user.username)
+    return revised

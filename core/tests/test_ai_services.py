@@ -1,3 +1,4 @@
+import hashlib
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -125,16 +126,20 @@ class AIServicesTests(TestCase):
         self.assertEqual(provider.call_count, 1)
 
     def test_review_creates_only_draft_and_preserves_parallel_steps(self):
-        study = self.study()
+        study = create_synthetic_study(self.workspace, self.patient.pk, "with_dates")
         names = ["Консультация по результатам", "Контрольное исследование"]
         items = []
-        for i, (name, days) in enumerate(zip(names, (3, 10)), 1):
-            quote = f"{name} через {days} " + ("дня." if days == 3 else "дней.")
+        for i, (name, quote, due_date, date_quote) in enumerate(zip(names,
+                ("Консультация по результатам через 3 дня.", "Контрольное исследование 15.12.2026."),
+                ("2026-12-07", "2026-12-15"), ("через 3 дня", "15.12.2026")), 1):
             items.append({"id": str(i), "title": name, "kind": "follow_up" if i == 1 else "examination",
                           "service_id": Service.objects.get(workspace=self.workspace, name=name).pk,
-                          "quote": quote, "due_date": (study.study_date + timedelta(days=days)).isoformat(),
-                          "date_quote": f"через {days} " + ("дня" if days == 3 else "дней"),
+                          "quote": quote, "due_date": due_date, "date_quote": date_quote,
                           "depends_on": [], "dependency_quote": None, "condition": None})
+        AIGeneration.objects.create(workspace=self.workspace, user=self.user, study=study,
+            kind="clinical_context", fingerprint="c" * 64, status="validated",
+            source_hash=hashlib.sha256(study.conclusion.encode()).hexdigest(),
+            result={"emergency": {"value": False, "quote": "Экстренных состояний нет."}})
         generation = AIGeneration.objects.create(workspace=self.workspace, user=self.user,
             study=study, kind="extraction", fingerprint="a" * 64, status="validated",
             result={"assignments": items, "clarifications": []}, source_hash=extraction_source_hash(study))

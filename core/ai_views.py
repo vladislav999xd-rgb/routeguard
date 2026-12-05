@@ -108,7 +108,8 @@ def approve_script(request, generation_id):
 
 def deadline_payload(row):
     return {"id": row.id, "assignment_id": row.assignment_id, "result": row.result,
-        "reviewed_at": row.reviewed_at, "reviewer": row.reviewed_by.username if row.reviewed_by_id else None}
+        "reviewed_at": row.reviewed_at, "reviewer": row.reviewed_by.username if row.reviewed_by_id else None,
+        "step_id": row.step_id, "route_status": row.step.route.status if row.step_id else None}
 
 
 @api_view(["POST"])
@@ -150,6 +151,21 @@ def approve_deadline(request, proposal_id):
     return Response(deadline_payload(row))
 
 
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def revise_deadline(request, proposal_id):
+    from .clinical_deadlines import revise_clinical_deadline
+    workspace = get_workspace(request)
+    if workspace.kind != "demo":
+        raise DomainError("Пилот доступен только на синтетических данных.", status_code=403)
+    if request.data.get("confirmed") is not True:
+        raise DomainError("Подтвердите проверку нового срока и основания.")
+    row = revise_clinical_deadline(workspace, request.user, proposal_id,
+        request.data.get("selected_date"), request.data.get("reason"),
+        simulation=request.data.get("simulation") is True)
+    return Response(deadline_payload(row))
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def route_deadlines(request, route_id):
@@ -157,7 +173,7 @@ def route_deadlines(request, route_id):
     workspace = get_workspace(request)
     authorize(workspace, request.user)
     route = get_object_or_404(Route, pk=route_id, workspace=workspace)
-    rows = ClinicalDeadlineProposal.objects.filter(workspace=workspace, study=route.study).select_related("reviewed_by").order_by("-id")
+    rows = ClinicalDeadlineProposal.objects.filter(workspace=workspace, study=route.study).select_related("reviewed_by", "step__route").order_by("-id")
     return Response({"results": [deadline_payload(r) for r in rows]})
 
 

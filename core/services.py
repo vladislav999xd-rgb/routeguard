@@ -400,17 +400,64 @@ def confirm_route(workspace, route_id, user):
         raise DomainError("Подтвердить можно только черновик.")
     from .clinical_models import ClinicalDeadlineProposal
     from .clinical_deadlines import approved_deadline_for_assignment
-    proposals = ClinicalDeadlineProposal.objects.filter(workspace=workspace, step__route=route).select_related("study", "step")
+    proposals = ClinicalDeadlineProposal.objects.filter(workspace=workspace, step__route=route).select_related("study", "step").order_by("-id")
+    checked_steps = set()
     for proposal in proposals:
+        if proposal.step_id in checked_steps:
+            continue
+        checked_steps.add(proposal.step_id)
         approved_date = approved_deadline_for_assignment(workspace, proposal.study, proposal.assignment)
         if not approved_date or proposal.step.due_date.isoformat() != approved_date:
             raise DomainError("Клинический срок больше не подтверждён. Требуется повторная проверка медицинским специалистом.")
+        clinical_slot_bounds(workspace, proposal.step)
+    from .ai_services import authorize, clinical_routing_clearance, synthetic_source
+    from .models import AIGeneration
+    if AIGeneration.objects.filter(workspace=workspace, route=route, kind="extraction").exists():
+        authorize(workspace, user)
+        synthetic_source(route.study)
+        for generation in AIGeneration.objects.filter(workspace=workspace, route=route, kind="extraction"):
+            for assignment in generation.result.get("assignments", []):
+                if not clinical_routing_clearance(workspace, route.study, assignment):
+                    raise DomainError("Плановый характер помощи больше не подтверждён. Требуется медицинская проверка.")
     route.status = Route.Status.ACTIVE
     route.attention_reason = ""
     route.save(update_fields=["status", "attention_reason"])
     audit(workspace, route, "route_confirmed", "Маршрут подтверждён", author_name(workspace, user))
     monitor_after_write(workspace, route)
     return route
+
+
+def clinical_slot_bounds(workspace, step):
+    """Return the accepted clinical window and approved organisational due date."""
+    from .clinical_models import ClinicalDeadlineProposal
+    from .clinical_deadlines import approved_deadline_for_assignment, determine_deadline
+
+    proposals = ClinicalDeadlineProposal.objects.filter(workspace=workspace, step=step).select_related("study", "rule").order_by("-id")
+    if not proposals.exists():
+        return None, step.due_date
+    for proposal in proposals:
+        if proposal.result.get("approval_status") not in {"medical_approved", "simulated_medical_approval"}:
+            continue
+        selected = approved_deadline_for_assignment(workspace, proposal.study, proposal.assignment)
+        if selected != step.due_date.isoformat() or proposal.result.get("selected_date") != selected:
+            continue
+        fresh, rule = determine_deadline(workspace, proposal.study.conclusion, proposal.study.study_date,
+            proposal.assignment, proposal.clinical_context)
+        if fresh["deadline_source"] == "physician" and proposal.rule_id is None:
+            return step.due_date, step.due_date
+        if fresh["deadline_source"] != "clinical_guideline" or not rule or rule.pk != proposal.rule_id:
+            continue
+        try:
+            earliest = date.fromisoformat(fresh["earliest_date"])
+            latest = date.fromisoformat(fresh["latest_date"])
+        except (TypeError, ValueError):
+            continue
+        return earliest, min(latest, step.due_date)
+    raise DomainError("Клинический срок больше не подтверждён. Требуется повторное медицинское согласование.")
+
+
+def no_slot_task_title(step):
+    return f"Нет подходящего слота (шаг {step.pk}): {step.title}"[:240]
 
 
 @transaction.atomic
@@ -446,6 +493,10 @@ def book_slot(workspace, step_id, slot_id, user, idempotency_key=""):
         raise DomainError("Этот слот уже недоступен.", code="slot_unavailable", status_code=409)
     if slot.starts_at <= workspace.reference_now():
         raise DomainError("Нельзя записать на прошедшее время.")
+    earliest, latest = clinical_slot_bounds(workspace, step)
+    slot_day = timezone.localtime(slot.starts_at).date()
+    if (earliest and slot_day < earliest) or slot_day > latest:
+        raise DomainError("Слот вне подтверждённого клинического интервала и срока этапа.", code="outside_clinical_interval")
     existing = Appointment.objects.filter(step=step, status=Appointment.Status.SCHEDULED).first()
     if existing:
         raise DomainError("Для этого шага уже есть активная запись.", code="duplicate_appointment", status_code=409)
@@ -467,6 +518,31 @@ def book_slot(workspace, step_id, slot_id, user, idempotency_key=""):
         except IntegrityError:
             return ActionKey.objects.get(workspace=workspace, action="book_slot", key=idempotency_key).response
     return response
+
+
+@transaction.atomic
+def request_slot_task(workspace, step_id, user):
+    """An explicit POST records the lack of suitable slots; read-only listings do not."""
+    step = RouteStep.objects.select_for_update().select_related("route", "service").filter(workspace=workspace, pk=step_id).first()
+    if step is None:
+        raise DomainError("Шаг не найден.", status_code=404)
+    if step.route.status != Route.Status.ACTIVE or step.status == RouteStep.Status.COMPLETED:
+        raise DomainError("Подбор слота доступен только для невыполненного активного шага.")
+    earliest, latest = clinical_slot_bounds(workspace, step)
+    available = ScheduleSlot.objects.filter(workspace=workspace, service=step.service,
+        status=ScheduleSlot.Status.FREE, starts_at__gt=workspace.reference_now(), starts_at__date__lte=latest)
+    if earliest:
+        available = available.filter(starts_at__date__gte=earliest)
+    if available.exists():
+        raise DomainError("Подходящий свободный слот найден; обновите расписание.", status_code=409)
+    title = no_slot_task_title(step)
+    task = Task.objects.select_for_update().filter(workspace=workspace, route=step.route,
+        kind=Task.Kind.FOLLOW_UP, status=Task.Status.OPEN, title=title).first()
+    if task is None:
+        task = Task.objects.create(workspace=workspace, route=step.route, kind=Task.Kind.FOLLOW_UP,
+            assignee=step.route.assignee, title=title, due_at=workspace.reference_now())
+        audit(workspace, step.route, "no_clinical_slot", title, author_name(workspace, user))
+    return task
 
 
 @transaction.atomic

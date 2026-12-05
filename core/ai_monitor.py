@@ -6,7 +6,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from .models import ActionKey, Appointment, ContactResult, Route, RouteStep, ScheduleSlot, Task
-from .services import audit, ensure_follow_up_task, priority_info
+from .services import audit, clinical_slot_bounds, ensure_follow_up_task, no_slot_task_title, priority_info
+from .exceptions import DomainError
 
 
 REASONS = {
@@ -18,6 +19,7 @@ REASONS = {
     "no_slot": "Нет подходящего свободного слота до срока этапа",
     "callback": "Наступил срок согласованного повторного звонка",
     "no_document": "Отсутствует подтверждение выполнения этапа",
+    "medical_review": "Клинический срок требует повторного медицинского согласования",
 }
 
 
@@ -39,8 +41,15 @@ def _step_reason(workspace, route, step, now):
         return "due_soon"
     if step.appointments.filter(workspace=workspace, status=Appointment.Status.SCHEDULED).exists():
         return None
-    available = ScheduleSlot.objects.filter(workspace=workspace, service=step.service,
-        status=ScheduleSlot.Status.FREE, starts_at__gte=now, starts_at__date__lte=step.due_date).exists()
+    try:
+        earliest, latest = clinical_slot_bounds(workspace, step)
+    except DomainError:
+        return "medical_review"
+    candidates = ScheduleSlot.objects.filter(workspace=workspace, service=step.service,
+        status=ScheduleSlot.Status.FREE, starts_at__gte=now, starts_at__date__lte=latest)
+    if earliest:
+        candidates = candidates.filter(starts_at__date__gte=earliest)
+    available = candidates.exists()
     return "no_booking" if available else "no_slot"
 
 
@@ -85,12 +94,14 @@ def monitor_route(workspace, route_id):
         if not created and not marker.response.get("resolved"):
             continue
         if reason in {"cancelled", "missed", "no_booking", "no_slot"}:
-            task = route.tasks.filter(workspace=workspace, kind=Task.Kind.FOLLOW_UP, status=Task.Status.OPEN).first()
+            slot_title = no_slot_task_title(step) if reason == "no_slot" else None
+            task = route.tasks.filter(workspace=workspace, kind=Task.Kind.FOLLOW_UP,
+                status=Task.Status.OPEN, **({"title": slot_title} if slot_title else {})).first()
             if task is None and reason in {"cancelled", "missed"}:
                 task = ensure_follow_up_task(workspace, route, reason)
             elif task is None:
                 task = Task.objects.create(workspace=workspace, route=route, kind=Task.Kind.FOLLOW_UP,
-                    title=f"{REASONS[reason]}: {step.title}"[:240], assignee=route.assignee, due_at=now)
+                    title=slot_title or f"{REASONS[reason]}: {step.title}"[:240], assignee=route.assignee, due_at=now)
         else:
             kind = Task.Kind.CALLBACK if reason == "callback" else Task.Kind.REVIEW
             title = f"{REASONS[reason]}: {step.title}" if step else REASONS[reason]

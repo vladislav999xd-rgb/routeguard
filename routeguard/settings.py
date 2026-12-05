@@ -113,6 +113,7 @@ REST_FRAMEWORK = {
 }
 
 ROUTEGUARD_DEMO_TTL_HOURS = int(os.getenv("ROUTEGUARD_DEMO_TTL_HOURS", "168"))
+CLINICAL_KNOWLEDGE_BACKUP_DIR = os.getenv("CLINICAL_KNOWLEDGE_BACKUP_DIR", "")
 
 # External AI is an explicit, synthetic-only demonstrator capability.
 AI_ENABLED = os.getenv("AI_ENABLED", "0") == "1"

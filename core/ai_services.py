@@ -1,6 +1,7 @@
 """Explicit, budgeted synthetic-only AI commands. No generation in GET serializers."""
 import hashlib
 import json
+import re
 import time
 from decimal import Decimal
 
@@ -53,6 +54,34 @@ def usage_cost(input_tokens, output_tokens, additional_tokens=0):
 def extraction_source_hash(study):
     context = {"source_text": study.conclusion, "services": dict(Service.objects.filter(workspace=study.workspace).values_list("id", "name")), "reference_date": study.study_date.isoformat()}
     return hashlib.sha256(json.dumps(context, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def clinical_routing_clearance(workspace, study, assignment):
+    """Require sourced routine evidence before an AI assignment enters a route."""
+    from .clinical_deadlines import approved_deadline_for_assignment, checksum, validate_context
+    from .clinical_models import ClinicalDeadlineProposal
+
+    source_hash = checksum(study.conclusion)
+    # The model can omit facts. A positive or contradictory emergency statement
+    # anywhere in the immutable source overrides a quoted negative statement.
+    remaining = re.sub(r"экстренных состояний нет|экстренное состояние отсутствует|неотложных состояний нет",
+        "", study.conclusion.casefold())
+    remaining = re.sub(r"(?:признак|сведения об)\s+экстренн\w*\s+не\s+указан\w*", "", remaining)
+    if re.search(r"\b(?:экстренн\w*|неотложн\w*)\b", remaining):
+        return False
+    generation = AIGeneration.objects.filter(workspace=workspace, study=study, kind="clinical_context",
+        status="validated", source_hash=source_hash).order_by("-id").first()
+    if generation:
+        return validate_context(generation.result, study.conclusion).get("emergency") is False
+    # A separately approved proposal also contains a medically reviewed, sourced
+    # context. It remains valid only while the exact assignment and source match.
+    approved_date = approved_deadline_for_assignment(workspace, study, assignment)
+    if approved_date and (assignment.get("due_date") is None or approved_date == assignment["due_date"]):
+        proposal = ClinicalDeadlineProposal.objects.filter(workspace=workspace, study=study,
+            assignment_id=assignment["id"], source_hash=source_hash, reviewed_at__isnull=False).order_by("-id").first()
+        return bool(proposal and proposal.assignment == assignment and
+            validate_context(proposal.clinical_context, study.conclusion).get("emergency") is False)
+    return False
 
 
 def synthetic_source(study):
@@ -274,6 +303,8 @@ def review(workspace, user, generation_id, assignments):
     except (ExtractionValidationError, ValueError, TypeError) as exc:
         raise DomainError("Назначения не прошли проверку. Проверьте цитаты, сроки, услуги и зависимости.") from exc
     items = validated["assignments"]
+    if any(not clinical_routing_clearance(workspace, row.study, item) for item in items):
+        raise DomainError("Плановый характер помощи не подтверждён. Требуется медицинская проверка.")
     from .clinical_deadlines import approved_deadline_for_assignment
     resolved_dates = {item["id"]: (item.get("due_date") or approved_deadline_for_assignment(workspace, row.study, item)) for item in items}
     remaining_warnings = [warning for warning in validated["warnings"]
