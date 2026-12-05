@@ -9,7 +9,7 @@ from django.db.models import Q
 from .clinical_deadlines import checksum, official_url, validate_rule
 from .clinical_models import ClinicalDeadlineRule, GuidelineDocument, MedicalReviewer
 from .exceptions import DomainError
-from .models import Membership
+from .models import Membership, Workspace
 from .services import audit
 
 DOCUMENT_FIELDS = {"identifier", "version", "title", "approval_year", "current", "icd_codes", "age_category", "source_url", "section", "source_text"}
@@ -20,8 +20,11 @@ def authorize_knowledge(workspace, user, *, medical=False):
     if not user.is_authenticated or not user.is_active:
         raise DomainError("Требуется авторизация.", status_code=403)
     membership = Membership.objects.filter(workspace=workspace, user=user).first()
+    if membership and membership.role == Membership.Role.FRONT_DESK:
+        raise DomainError("Медицинские материалы недоступны этой роли.", status_code=403)
     reviewer = MedicalReviewer.objects.filter(workspace=workspace, user=user, verified=True).exclude(verification_reference="").exists()
-    if membership is None or (not reviewer and not (user.is_staff and membership.role == "admin")):
+    demo_admin = workspace.kind == Workspace.Kind.DEMO and user.is_staff and membership and membership.role == Membership.Role.ADMIN
+    if membership is None or (not reviewer and not demo_admin):
         raise DomainError("База рекомендаций доступна ответственному администратору и медицинскому эксперту.", status_code=403)
     if medical and not reviewer:
         raise DomainError("Утверждение требует отдельной проверенной медицинской роли.", status_code=403)

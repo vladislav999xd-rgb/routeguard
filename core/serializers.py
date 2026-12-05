@@ -157,3 +157,118 @@ class PatientDetailSerializer(PatientListSerializer):
 
     class Meta(PatientListSerializer.Meta):
         fields = PatientListSerializer.Meta.fields + ["routes"]
+
+
+# The coordinator contract is deliberately assembled from known organisational
+# fields. Do not reuse the clinical serializers above or pass arbitrary model text.
+SAFE_STEP_TITLE = "Организационный этап"
+SAFE_SERVICE_NAME = "Организационная услуга"
+SAFE_TASK_TITLES = {
+    Task.Kind.CALLBACK: "Повторный звонок",
+    Task.Kind.FOLLOW_UP: "Следующее организационное действие",
+    Task.Kind.REVIEW: "Требуется проверка специалистом",
+}
+
+
+def coordinator_priority(route):
+    value = priority_info(route)
+    return {key: value[key] for key in ("score", "level", "label")}
+
+
+def coordinator_step(step):
+    appointments = []
+    for appointment in step.appointments.all():
+        slot = appointment.slot
+        appointments.append({
+            "id": appointment.id, "status": appointment.status,
+            "slot": {"id": slot.id, "starts_at": slot.starts_at, "status": slot.status,
+                     "facility_name": "Площадка", "specialist_name": "Специалист"},
+        })
+    confirmation_count = sum(item.kind == Document.Kind.CONFIRMATION for item in step.documents.all())
+    return {"id": step.id, "sequence": step.sequence, "title": SAFE_STEP_TITLE,
+            "service": step.service_id, "service_name": SAFE_SERVICE_NAME, "status": step.status,
+            "required": step.required, "confirmation_required": step.confirmation_required,
+            "due_date": step.due_date, "completed_at": step.completed_at,
+            "appointments": appointments,
+            "confirmation": {"kind": Document.Kind.CONFIRMATION, "count": confirmation_count,
+                             "received": confirmation_count > 0}}
+
+
+def coordinator_task(task):
+    return {"id": task.id, "route_id": task.route_id, "patient_id": task.route.patient_id,
+            "patient_code": task.route.patient.code, "patient_name": task.route.patient.full_name,
+            "kind": task.kind, "title": SAFE_TASK_TITLES.get(task.kind, "Организационная задача"),
+            "due_at": task.due_at, "status": task.status, "assignee": task.assignee_id,
+            "assignee_name": task.assignee.full_name if task.assignee else None,
+            "completed_at": task.completed_at}
+
+
+def coordinator_route(route, *, detail=False):
+    steps = list(route.steps.all())
+    next_step = next((item for item in steps if item.status != RouteStep.Status.COMPLETED), None)
+    required = [item for item in steps if item.required]
+    appointments = [appointment for step in steps for appointment in step.appointments.all()]
+    appointment_status = next((status for status in (
+        Appointment.Status.SCHEDULED, Appointment.Status.MISSED,
+        Appointment.Status.CANCELLED, Appointment.Status.COMPLETED,
+    ) if any(item.status == status for item in appointments)), "none")
+    value = {"id": route.id, "patient_id": route.patient_id, "patient_code": route.patient.code,
+             "patient_name": route.patient.full_name, "assignee": route.assignee_id,
+             "assignee_name": route.assignee.full_name if route.assignee else None,
+             "status": route.status, "status_label": route.get_status_display(),
+             "attention_reason": route.attention_reason,
+             "attention_label": route.get_attention_reason_display() if route.attention_reason else "",
+             "due_date": route.due_date, "created_at": route.created_at, "completed_at": route.completed_at,
+             "progress": {"completed_required": sum(item.status == RouteStep.Status.COMPLETED for item in required),
+                          "total_required": len(required)},
+             "appointment_status": appointment_status,
+             "priority": coordinator_priority(route),
+             "next_step": ({"id": next_step.id, "title": SAFE_STEP_TITLE, "status": next_step.status,
+                            "due_date": next_step.due_date, "service_id": next_step.service_id}
+                           if next_step else None)}
+    if detail:
+        from .call_assistant import build_call_assistant
+        # This template is reconstructed below without raw step/task/contact text.
+        assistant = build_call_assistant(route)
+        assistant = {key: assistant[key] for key in ("scenario", "goal", "opening", "questions", "offer", "closing", "full_text", "disclaimer")}
+        assistant["source"] = "template"
+        value.update({
+            "steps": [coordinator_step(step) for step in steps],
+            "tasks": [coordinator_task(task) for task in route.tasks.all()],
+            "contacts": [{"id": item.id, "outcome": item.outcome,
+                          "outcome_label": item.get_outcome_display(), "callback_at": item.callback_at,
+                          "created_at": item.created_at} for item in route.contacts.all()],
+            "events": [{"id": item.id, "event_type": "organizational_event",
+                        "message": "Организационное действие", "occurred_at": item.occurred_at,
+                        "demo_date": item.demo_date} for item in route.events.all()],
+            "comments": [], "call_assistant": assistant,
+        })
+    return value
+
+
+def coordinator_patient(patient, *, detail=False):
+    operational = patient_operational_info(patient)
+    next_step = operational["next_step"]
+    safe_operational = {"status": operational["status"], "status_label": operational["status_label"],
+                        "requires_attention": operational["requires_attention"],
+                        "route_id": operational["route_id"], "due_date": operational["due_date"],
+                        "next_step": ({"id": next_step["id"], "title": SAFE_STEP_TITLE,
+                                       "due_date": next_step["due_date"], "route_id": next_step["route_id"]}
+                                      if next_step else None),
+                        "priority": {key: operational["priority"][key] for key in ("category", "label", "score")}}
+    routes = list(patient.routes.all())
+    active = [route for route in routes if route.status in {Route.Status.DRAFT, Route.Status.ACTIVE}]
+    selected = sorted(active, key=lambda route: (-priority_info(route)["score"], route.due_date, route.id))[0] if active else (routes[-1] if routes else None)
+    value = {"id": patient.id, "code": patient.code, "full_name": patient.full_name,
+             "routes_count": len(routes), "current_route": coordinator_route(selected) if selected else None,
+             "operational": safe_operational}
+    safe_operational["appointment_status"] = value["current_route"]["appointment_status"] if selected else "none"
+    if detail:
+        value["routes"] = [coordinator_route(route) for route in routes]
+    return value
+
+
+def coordinator_slot(slot):
+    return {"id": slot.id, "starts_at": slot.starts_at, "status": slot.status,
+            "service": slot.service_id, "service_name": SAFE_SERVICE_NAME,
+            "specialist_name": "Специалист", "facility_name": "Площадка"}

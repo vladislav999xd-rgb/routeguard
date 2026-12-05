@@ -42,6 +42,8 @@ def build_call_assistant(route: Route) -> dict:
         ContactResult.Outcome.CALLBACK: "Мы договаривались связаться повторно; удобно ли продолжить сейчас?",
         ContactResult.Outcome.NO_ANSWER: "Ранее нам не удалось связаться; удобно ли поговорить сейчас?",
         ContactResult.Outcome.DECLINED: "Ранее разговор был неудобен; можно ли сейчас коротко обсудить организационный шаг?",
+        ContactResult.Outcome.REFUSED_VISIT: "Ранее вы отказались от посещения. Удобно ли уточнить дальнейший организационный порядок?",
+        ContactResult.Outcome.NEEDS_DOCTOR: "Ваш вопрос передан медицинскому специалисту. Удобно ли уточнить время обратной связи?",
     }
     if last_contact:
         prompt = previous_contact_prompts[last_contact.outcome]

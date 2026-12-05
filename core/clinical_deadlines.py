@@ -249,6 +249,8 @@ def approve_deadline(workspace, user, proposal_id, selected_date=None, simulatio
         raise DomainError("Предложение уже утверждено или пересмотрено; создайте новое основание.", status_code=409)
     if not user.is_authenticated or not user.is_active:
         raise DomainError("Требуется медицинский специалист.", status_code=403)
+    if Membership.objects.filter(workspace=workspace, user=user, role=Membership.Role.FRONT_DESK).exists():
+        raise DomainError("Администратор-координатор не может утверждать клинический срок.", status_code=403)
     simulated = simulation is True and workspace.kind == Workspace.Kind.DEMO and user.is_staff and Membership.objects.filter(workspace=workspace, user=user, role="admin").exists()
     if not simulated and not MedicalReviewer.objects.filter(workspace=workspace, user=user, verified=True).exclude(verification_reference="").exists():
         raise DomainError("Утверждать клинический срок может только проверенный медицинский специалист.", status_code=403)
@@ -326,6 +328,8 @@ def revise_clinical_deadline(workspace, user, proposal_id, selected_date, reason
 
     if not user.is_authenticated or not user.is_active:
         raise DomainError("Требуется медицинский специалист.", status_code=403)
+    if Membership.objects.filter(workspace=workspace, user=user, role=Membership.Role.FRONT_DESK).exists():
+        raise DomainError("Администратор-координатор не может изменять клинический срок.", status_code=403)
     simulated = (simulation is True and workspace.kind == Workspace.Kind.DEMO and user.is_staff
                  and Membership.objects.filter(workspace=workspace, user=user, role="admin").exists())
     if not simulated and not MedicalReviewer.objects.filter(workspace=workspace, user=user, verified=True).exclude(verification_reference="").exists():

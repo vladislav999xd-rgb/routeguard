@@ -5,6 +5,14 @@ from . import ai_views
 from . import knowledge_views
 
 urlpatterns = [
+    path("admin/dashboard/", views.admin_dashboard),
+    path("admin/patients/", views.admin_patients),
+    path("admin/patients/<int:patient_id>/", views.admin_patient_detail),
+    path("admin/routes/", views.admin_routes),
+    path("admin/routes/<int:route_id>/", views.admin_route_detail),
+    path("admin/tasks/", views.admin_tasks),
+    path("admin/schedule/", views.admin_schedule),
+    path("admin/employees/", views.admin_employees),
     path("ai/knowledge/", knowledge_views.index),
     path("ai/knowledge/terms/", knowledge_views.terms),
     path("ai/knowledge/terms/<int:term_id>/approve/", knowledge_views.approve_term),

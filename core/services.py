@@ -528,6 +528,7 @@ def request_slot_task(workspace, step_id, user):
         raise DomainError("Шаг не найден.", status_code=404)
     if step.route.status != Route.Status.ACTIVE or step.status == RouteStep.Status.COMPLETED:
         raise DomainError("Подбор слота доступен только для невыполненного активного шага.")
+    _ensure_previous_required_steps_complete(workspace, step)
     earliest, latest = clinical_slot_bounds(workspace, step)
     available = ScheduleSlot.objects.filter(workspace=workspace, service=step.service,
         status=ScheduleSlot.Status.FREE, starts_at__gt=workspace.reference_now(), starts_at__date__lte=latest)
@@ -634,6 +635,16 @@ def save_contact(workspace, route_id, outcome, note, callback_at, user, idempote
         raise DomainError("Время повторного звонка должно быть в будущем.")
     employee = current_employee(workspace, user) or route.assignee
     result = ContactResult.objects.create(workspace=workspace, route=route, employee=employee, outcome=outcome, note=note, callback_at=callback_dt)
+    if outcome == ContactResult.Outcome.NEEDS_DOCTOR:
+        # A structured organisational hand-off carries no diagnosis or advice.
+        Task.objects.get_or_create(
+            workspace=workspace,
+            route=route,
+            kind=Task.Kind.REVIEW,
+            title="Передать вопрос медицинскому специалисту",
+            status=Task.Status.OPEN,
+            defaults={"assignee": None, "due_at": workspace.reference_now()},
+        )
     if outcome == ContactResult.Outcome.CALLBACK:
         open_tasks = list(
             Task.objects.select_for_update()

@@ -36,6 +36,7 @@ class Membership(models.Model):
     class Role(models.TextChoices):
         ADMIN = "admin", "Администратор"
         COORDINATOR = "coordinator", "Координатор"
+        FRONT_DESK = "front_desk", "Администратор-координатор"
 
     workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="memberships")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="routeguard_memberships")
@@ -251,6 +252,8 @@ class ContactResult(models.Model):
         CALLBACK = "callback", "Нужно перезвонить"
         NO_ANSWER = "no_answer", "Нет ответа"
         DECLINED = "declined", "Отказ от разговора"
+        REFUSED_VISIT = "refused_visit", "Отказ от посещения"
+        NEEDS_DOCTOR = "needs_doctor", "Требуется медицинский специалист"
 
     workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="contacts")
     route = models.ForeignKey(Route, on_delete=models.CASCADE, related_name="contacts")
