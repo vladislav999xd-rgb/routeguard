@@ -35,7 +35,7 @@ npm ci
 npm run build
 ```
 
-Vite записывает production-сборку в `backend_static/app/`. Для SprintHost после локальных проверок пересоберите приватный пакет командой `powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1 -ReuseExistingEnvironment`. Получившийся однофайловый `FIX/fix.php` обновляет приложение с резервной копией; production автоматически не изменяется.
+Vite записывает production-сборку в `backend_static/app/`. Для SprintHost после локальных проверок соберите архив без секретов командой `powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1`. Публикация выполняется отдельно, после проверки готовности; см. [инструкцию](DEPLOYMENT_SPRINTHOST.md).
 
 ## Проверка
 

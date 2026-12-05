@@ -115,7 +115,7 @@ No model schema change was required for this P0 set; the existing `ActionKey`, `
 
 ## Deployment and operational limitations
 
-`scripts/build_release.ps1` creates a private archive and embeds its payload and environment in `FIX/fix.php`. `scripts/deploy_via_ssh.ps1` uploads and runs that installer. SprintHost authentication may still require an interactive password and confirmation code.
+As of 2026-12-05, `scripts/build_release.ps1` creates a secret-free archive and `scripts/deploy_via_ssh.ps1` stages it outside `public_html`. See [the current SprintHost procedure](DEPLOYMENT_SPRINTHOST.md). The following historical risks describe the retired installer and are retained as audit context only.
 
 Known risks requiring hardening before a production-grade update:
 
