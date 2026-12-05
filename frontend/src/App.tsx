@@ -58,6 +58,8 @@ import { api, formatDate, post, Session } from './api'
 import LandingExperience from './landing/LandingExperience'
 import { AiExtractionAction, AiScriptAction, AiSettings, AiStudyWorkflow, canUseAi } from './AiTools'
 import { ClinicalKnowledge } from './ClinicalKnowledge'
+import AdminApp from './admin/AdminApp'
+import { Brand } from './Brand'
 
 const AnalyticsPage = lazy(() => import('./AnalyticsPage'))
 
@@ -190,21 +192,6 @@ const SessionContext = createContext<{ session: Session | null; refresh: () => P
   refresh: async () => undefined,
 })
 const useSession = () => useContext(SessionContext)
-
-function RouteMark() {
-  return <svg className="route-mark" viewBox="0 0 38 38" aria-hidden="true">
-    <path d="M8 29 19 19 29 8M8 10l11 9 11 10" />
-    <circle cx="8" cy="10" r="4" />
-    <circle cx="8" cy="29" r="4" />
-    <circle cx="29" cy="8" r="4" />
-    <circle cx="30" cy="29" r="4" />
-    <circle cx="19" cy="19" r="4" />
-  </svg>
-}
-
-function Brand({ subtitle }: { subtitle?: string }) {
-  return <span className="brand"><RouteMark /><span><b>МедМаршрут</b>{subtitle && <small>{subtitle}</small>}</span></span>
-}
 
 function initials(name: string) {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase()
@@ -808,10 +795,11 @@ function AccessScreen() {
 }
 
 function ProtectedApp() {
-  const { session } = useSession()
+  const { session, refresh } = useSession()
   const location = useLocation()
   if (!session) return <div className="center-screen"><Loading /></div>
   if (!session.workspace) return <AccessScreen />
+  if (session.role === 'front_desk') return <AdminApp session={session} onLogout={async () => { await post('/auth/logout/'); await refresh() }} />
   return <AppShell><Routes location={location}><Route index element={<Dashboard />} /><Route path="patients" element={<PatientsPage />} /><Route path="patients/new" element={<PatientCreatePage />} /><Route path="patients/:id" element={<PatientPage />} /><Route path="routes" element={<Navigate to="/app/patients" replace />} /><Route path="routes/:id" element={<RouteDetailPage />} /><Route path="tasks" element={<TasksPage />} /><Route path="schedule" element={<SchedulePage />} /><Route path="analytics" element={<Suspense fallback={<Loading />}><AnalyticsPage /></Suspense>} /><Route path="scenarios" element={<ScenariosPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="*" element={<Navigate to="/app" replace />} /></Routes></AppShell>
 }
 

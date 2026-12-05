@@ -5,7 +5,7 @@ export default defineConfig({
   timeout: 30_000,
   // Local development uses SQLite, which serialises writes. Production concurrency is verified separately on PostgreSQL.
   workers: 1,
-  use: { baseURL: 'http://127.0.0.1:8010', channel: 'msedge', trace: 'retain-on-failure' },
+  use: { baseURL: process.env.ROUTEGUARD_TEST_BASE_URL ?? 'http://127.0.0.1:8010', channel: 'msedge', trace: 'retain-on-failure' },
   reporter: [['list']],
   projects: [
     { name: 'mobile', use: { viewport: { width: 390, height: 844 } } },
