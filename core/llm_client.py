@@ -17,6 +17,10 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from django.conf import settings
 
 
+CLOUDRU_BASE_URL = "https://foundation-models.api.cloud.ru/v1"
+CLOUDRU_MODEL = "GigaChat/GigaChat-4-708B-A41"
+
+
 class LLMError(Exception):
     """Safe error code, deliberately excluding provider bodies and credentials."""
 
@@ -61,7 +65,7 @@ class LLMConfig:
                 model=str(_setting("AI_MODEL")),
                 fallback_model=str(_setting("AI_FALLBACK_MODEL")),
                 fallback_enabled=_boolean(_setting("AI_FALLBACK_ENABLED", False)),
-                timeout=max(1, min(30, float(_setting("AI_TIMEOUT", 15)))),
+                timeout=max(1, min(60, float(_setting("AI_TIMEOUT", 15)))),
                 retries=max(0, min(2, int(_setting("AI_RETRIES", 0)))),
                 max_input_chars=max(100, min(50000, int(_setting("AI_MAX_INPUT_CHARS", 12000)))),
                 max_output_tokens=max(1, min(4096, int(_setting("AI_MAX_OUTPUT_TOKENS", 1200)))),
@@ -86,7 +90,10 @@ class LLMConfig:
             raise LLMError("https_required")
         if not self.api_key and not (self.allow_local_http and parsed.hostname in {"localhost", "127.0.0.1", "::1"}):
             raise LLMError("missing_key")
-        if not 1 <= self.timeout <= 30 or not 0 <= self.retries <= 2:
+        if not 1 <= self.timeout <= 60 or not 0 <= self.retries <= 2:
+            raise LLMError("invalid_configuration")
+        if self.provider == "cloudru" and (self.base_url.rstrip("/") != CLOUDRU_BASE_URL
+                or self.model != CLOUDRU_MODEL or self.fallback_enabled or self.fallback_model or self.folder_id):
             raise LLMError("invalid_configuration")
 
 
@@ -152,13 +159,18 @@ class LLMClient:
         content = json.dumps(context, ensure_ascii=False, allow_nan=False)
         if len(system) + len(content) > cfg.max_input_chars:
             raise LLMError("input_too_large")
-        body = json.dumps({
+        request_body = {
             "model": selected_model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
             "temperature": 0,
             "max_tokens": cfg.max_output_tokens,
             "response_format": {"type": "json_object"},
-        }, ensure_ascii=False).encode("utf-8")
+        }
+        if cfg.provider == "cloudru":
+            # Server-side multiproviding must not move this request to a paid route.
+            request_body["provider"] = {"allow_fallbacks": False,
+                "max_price": {"prompt": 0, "completion": 0}}
+        body = json.dumps(request_body, ensure_ascii=False).encode("utf-8")
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if cfg.api_key:
             headers["Authorization"] = ("Api-Key " if cfg.provider == "yandex" else "Bearer ") + cfg.api_key
@@ -176,6 +188,10 @@ class LLMClient:
                 if len(raw) > cfg.max_response_bytes:
                     raise LLMError("response_too_large")
                 data = json.loads(raw)
+                if not isinstance(data, dict):
+                    raise LLMError("invalid_response")
+                if cfg.provider == "cloudru" and data.get("model") != selected_model:
+                    raise LLMError("unexpected_model")
                 choice = data["choices"][0]
                 if choice.get("finish_reason") not in {None, "stop"}:
                     raise LLMError("incomplete_response")
@@ -207,7 +223,9 @@ class LLMClient:
                                  int((time.monotonic() - started) * 1000), attempt,
                                  max(extra, total - prompt - completion), details)
             except HTTPError as error:
-                code = "authentication_failed" if error.code in {401, 403} else "provider_unavailable"
+                code = ("authentication_failed" if error.code in {401, 403} else
+                        "request_rejected" if error.code in {400, 404, 422} else
+                        "rate_limited" if error.code == 429 else "provider_unavailable")
                 if error.code not in {429, 502, 503} or attempt == attempts:
                     raise LLMError(code) from None
             except (URLError, TimeoutError, OSError):

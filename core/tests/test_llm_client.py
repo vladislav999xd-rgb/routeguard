@@ -5,7 +5,7 @@ from urllib.error import HTTPError, URLError
 
 from django.test import SimpleTestCase, override_settings
 
-from core.llm_client import LLMClient, LLMConfig, LLMError
+from core.llm_client import CLOUDRU_BASE_URL, CLOUDRU_MODEL, LLMClient, LLMConfig, LLMError
 
 
 class LLMClientTests(SimpleTestCase):
@@ -93,8 +93,67 @@ class LLMClientTests(SimpleTestCase):
         with self.assertRaisesRegex(LLMError, "response_too_large"):
             LLMClient(self.config()).complete_json("system", {})
 
+    def cloudru_config(self, **kwargs):
+        return LLMConfig(enabled=True, provider="cloudru", base_url=CLOUDRU_BASE_URL,
+                         api_key="synthetic-test-key", model=CLOUDRU_MODEL, **kwargs)
+
+    @patch("core.llm_client.build_opener")
+    def test_cloudru_request_is_json_only_and_zero_price_without_fallback(self, opener):
+        opener.return_value.open.return_value = self.response(model=CLOUDRU_MODEL)
+        result = LLMClient(self.cloudru_config(timeout=60)).complete_json("Return JSON", {"synthetic": True})
+        request = opener.return_value.open.call_args.args[0]
+        body = json.loads(request.data)
+        self.assertEqual(request.full_url, CLOUDRU_BASE_URL + "/chat/completions")
+        self.assertEqual(request.get_header("Authorization"), "Bearer synthetic-test-key")
+        self.assertEqual(body["model"], CLOUDRU_MODEL)
+        self.assertEqual(body["response_format"], {"type": "json_object"})
+        self.assertEqual(body["provider"], {"allow_fallbacks": False,
+            "max_price": {"prompt": 0, "completion": 0}})
+        self.assertNotIn("models", body)
+        self.assertNotIn("fallbacks", body)
+        self.assertEqual(opener.return_value.open.call_args.kwargs["timeout"], 60)
+        self.assertEqual((result.prompt_tokens, result.completion_tokens), (30, 12))
+
+    @patch("core.llm_client.build_opener")
+    def test_cloudru_rejects_unexpected_or_missing_response_model(self, opener):
+        for model in (None, "paid/other-model"):
+            with self.subTest(model=model):
+                opener.return_value.open.return_value = self.response(model=model)
+                with self.assertRaisesRegex(LLMError, "^unexpected_model$"):
+                    LLMClient(self.cloudru_config()).complete_json("JSON", {})
+
+    @patch("core.llm_client.build_opener")
+    def test_cloudru_rejects_missing_usage_or_non_json_content(self, opener):
+        opener.return_value.open.return_value = self.response(model=CLOUDRU_MODEL, usage={})
+        with self.assertRaisesRegex(LLMError, "^invalid_response$"):
+            LLMClient(self.cloudru_config()).complete_json("JSON", {})
+        opener.return_value.open.return_value = self.response(model=CLOUDRU_MODEL,
+            choices=[{"message": {"content": "plain text"}, "finish_reason": "stop"}])
+        with self.assertRaisesRegex(LLMError, "^invalid_response$"):
+            LLMClient(self.cloudru_config()).complete_json("JSON", {})
+
+    def test_cloudru_config_cannot_select_another_endpoint_or_model(self):
+        for changes in ({"model": "paid/other-model"}, {"base_url": "https://elsewhere.test/v1"},
+                        {"fallback_enabled": True, "fallback_model": "paid/other-model"}):
+            with self.subTest(changes=changes):
+                values = {"enabled": True, "provider": "cloudru", "base_url": CLOUDRU_BASE_URL,
+                    "api_key": "synthetic-test-key", "model": CLOUDRU_MODEL, **changes}
+                with self.assertRaisesRegex(LLMError, "^invalid_configuration$"):
+                    LLMConfig(**values).validate()
+
+    @patch("core.llm_client.build_opener")
+    def test_cloudru_request_errors_are_safe_and_not_retried(self, opener):
+        for status, expected in ((400, "request_rejected"), (401, "authentication_failed"),
+                                 (429, "rate_limited"), (503, "provider_unavailable")):
+            with self.subTest(status=status):
+                opener.return_value.open.side_effect = HTTPError(CLOUDRU_BASE_URL, status,
+                    "synthetic private provider message", {}, None)
+                with self.assertRaisesRegex(LLMError, f"^{expected}$"):
+                    LLMClient(self.cloudru_config(retries=0)).complete_json("JSON", {})
+        self.assertEqual(opener.return_value.open.call_count, 4)
+
     @override_settings(AI_ENABLED=True, AI_BASE_URL="https://test/v1", AI_API_KEY="secret", AI_MODEL="one", AI_TIMEOUT=999, AI_RETRIES=99)
     def test_server_config_bounded(self):
         config = LLMConfig.from_settings()
-        self.assertEqual(config.timeout, 30)
+        self.assertEqual(config.timeout, 60)
         self.assertEqual(config.retries, 2)
