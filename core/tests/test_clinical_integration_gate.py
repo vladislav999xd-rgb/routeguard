@@ -142,8 +142,14 @@ class ClinicalIntegrationGateTests(TestCase):
         with self.assertRaises(DomainError):
             activate_full_section(self.workspace, self.doctor, full.pk, reference)
         MedicalReviewer.objects.filter(workspace=self.workspace, user=self.doctor).update(verified=True)
-        import_documents(self.workspace, self.admin, {**self.payload, "version": "2", "current": True,
-            "section": "Другой действующий раздел", "source_url": "https://cr.minzdrav.gov.ru/recomend/SYNTHETIC_2"})
+        version_two = import_documents(self.workspace, self.admin, {**self.payload, "version": "2", "current": True,
+            "section": "Другой действующий раздел", "source_url": "https://cr.minzdrav.gov.ru/recomend/SYNTHETIC_2"})[0]
+        # A separate synthetic medical review must activate the competing version.
+        full_two = attach_full_section(self.workspace, self.admin, version_two.pk,
+            "Полный учебный раздел версии 2", self.source + " Дополнение версии 2.")
+        approve_document(self.workspace, self.doctor, full_two.pk)
+        activate_full_section(self.workspace, self.doctor, full_two.pk,
+            "https://cr.minzdrav.gov.ru/recomend/SYNTHETIC_2")
         with self.assertRaises(DomainError):
             activate_full_section(self.workspace, self.doctor, full.pk, reference)
         self.assertFalse(GuidelineDocument.objects.get(pk=full.pk).current)

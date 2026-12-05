@@ -8,22 +8,22 @@ import os
 import tempfile
 from pathlib import Path
 
-from django.contrib.auth import get_user_model
 from django.conf import settings
 from django.db import transaction
 from django.utils.dateparse import parse_datetime
 
-from .clinical_deadlines import checksum, official_url, validate_rule
+from .clinical_deadlines import checksum, official_url
 from .clinical_models import ClinicalDeadlineRule, GuidelineDocument, MedicalReviewer
 from .exceptions import DomainError
 from .knowledge_services import DOCUMENT_FIELDS, RULE_FIELDS
 from .medical_terms import normalize_term
-from .models import AuditEvent, Membership
+from .models import AuditEvent
 from .terminology_models import MedicalTermMapping
 
-KB_EVENTS = {"guideline_imported", "guideline_verified", "guideline_deactivated",
+KB_SOURCE_EVENTS = {"guideline_imported", "guideline_verified", "guideline_deactivated",
              "guideline_full_section_attached", "guideline_activated",
              "clinical_rule_draft", "clinical_rule_verified", "medical_term_draft", "medical_term_verified"}
+KB_EVENTS = KB_SOURCE_EVENTS | {"restored_" + name for name in KB_SOURCE_EVENTS}
 TERM_FIELDS = {"kind", "term", "canonical_term", "icd_code", "source_reference"}
 MAX_BACKUP_BYTES = 25_000_000
 
@@ -128,20 +128,11 @@ def load_backup(path):
     return archive["content"]
 
 
-def _reviewer(workspace, identity, preserve):
-    if not preserve or not isinstance(identity, dict) or set(identity) != {"user_id", "username", "verification_reference"}:
-        return None
-    user = get_user_model().objects.filter(pk=identity["user_id"], username=identity["username"], is_active=True).first()
-    if (user and Membership.objects.filter(workspace=workspace, user=user).exists()
-            and MedicalReviewer.objects.filter(workspace=workspace, user=user, verified=True,
-                                               verification_reference=identity["verification_reference"]).exclude(verification_reference="").exists()):
-        return user
-    return None
-
-
 @transaction.atomic
 def restore_payload(workspace, content, *, preserve_approvals=False):
-    """Restore into an empty KB; approvals only with exact current reviewer identity."""
+    """Restore into an empty KB as drafts; unsigned JSON cannot confer approval."""
+    if preserve_approvals:
+        raise DomainError("Unsigned backup cannot preserve medical approvals; restore drafts and request fresh expert review.")
     if not isinstance(content, dict) or set(content) != {"format", "source_workspace", "documents", "rules", "terms", "expert_history"} or content["format"] != "routeguard-clinical-knowledge-v1":
         raise DomainError("Неверная версия резервной копии.")
     if any(not isinstance(content[k], list) for k in ("documents", "rules", "terms", "expert_history")):
@@ -154,18 +145,22 @@ def restore_payload(workspace, content, *, preserve_approvals=False):
     for raw in content["documents"]:
         required_fields = DOCUMENT_FIELDS | {"checksum", "retrieved_at", "expert_verified", "verified_by"}
         if (not isinstance(raw, dict) or set(raw) not in (required_fields, required_fields | {"full_section"})
-                or type(raw.get("full_section", False)) is not bool):
+                or type(raw.get("full_section", False)) is not bool
+                or type(raw.get("current")) is not bool
+                or type(raw.get("expert_verified")) is not bool):
             raise DomainError("Неверные поля документа.")
         key = (raw["identifier"], raw["version"], raw["section"])
         if key in docs or not official_url(raw["source_url"]) or checksum(raw["source_text"]) != raw["checksum"]:
             raise DomainError("Повтор версии или нарушена целостность документа.")
-        reviewer = _reviewer(workspace, raw["verified_by"], preserve_approvals) if raw["expert_verified"] is True else None
         retrieved = parse_datetime(raw["retrieved_at"])
         if retrieved is None or retrieved.tzinfo is None:
             raise DomainError("Неверная дата получения документа.")
-        row = GuidelineDocument(workspace=workspace, **{k: raw[k] for k in DOCUMENT_FIELDS},
+        # A restored current flag is trustworthy only when the corresponding
+        # medical approval is also preserved against a verified reviewer.
+        row = GuidelineDocument(workspace=workspace,
+                                **{**{k: raw[k] for k in DOCUMENT_FIELDS}, "current": False},
                                 full_section=raw.get("full_section", False), checksum=raw["checksum"],
-                                retrieved_at=retrieved, expert_verified=bool(reviewer), verified_by=reviewer)
+                                retrieved_at=retrieved, expert_verified=False, verified_by=None)
         row.full_clean()
         row.save()
         docs[key] = row
@@ -179,12 +174,9 @@ def restore_payload(workspace, content, *, preserve_approvals=False):
         if doc is None or identity in seen_rules or raw["evidence_quote"] not in doc.source_text:
             raise DomainError("Повтор правила или цитата отсутствует в источнике.")
         seen_rules.add(identity)
-        reviewer = _reviewer(workspace, raw["verified_by"], preserve_approvals) if raw["expert_verified"] is True and doc.expert_verified else None
         row = ClinicalDeadlineRule(workspace=workspace, guideline=doc, **{k: raw[k] for k in RULE_FIELDS},
-                                   expert_verified=bool(reviewer), verified_by=reviewer)
+                                   expert_verified=False, verified_by=None)
         row.full_clean(exclude=["conditions", "exclusions", "required_information"])
-        if reviewer:
-            validate_rule(row)
         row.save()
     seen_terms = set()
     for raw in content["terms"]:
@@ -194,9 +186,8 @@ def restore_payload(workspace, content, *, preserve_approvals=False):
         if key in seen_terms or normalize_term(raw["term"]) != raw["normalized_term"]:
             raise DomainError("Повтор или повреждение термина.")
         seen_terms.add(key)
-        reviewer = _reviewer(workspace, raw["verified_by"], preserve_approvals) if raw["expert_verified"] is True else None
         row = MedicalTermMapping(workspace=workspace, **{k: raw[k] for k in TERM_FIELDS},
-                                 expert_verified=bool(reviewer), verified_by=reviewer)
+                                 expert_verified=False, verified_by=None)
         row.full_clean(exclude=["normalized_term"])
         row.save()
     for raw in content["expert_history"]:
@@ -205,8 +196,10 @@ def restore_payload(workspace, content, *, preserve_approvals=False):
         occurred = parse_datetime(raw["occurred_at"])
         if occurred is None or occurred.tzinfo is None:
             raise DomainError("Неверная дата истории проверок.")
-        row = AuditEvent.objects.create(workspace=workspace, route=None, event_type=raw["event_type"],
+        source_type = raw["event_type"]
+        historical_type = source_type if source_type.startswith("restored_") else "restored_" + source_type
+        row = AuditEvent.objects.create(workspace=workspace, route=None, event_type=historical_type,
                                         message=raw["message"], author=raw["author"], demo_date=raw["demo_date"])
         AuditEvent.objects.filter(pk=row.pk).update(occurred_at=occurred)
     return {"documents": len(docs), "rules": len(seen_rules), "terms": len(seen_terms),
-            "history": len(content["expert_history"]), "approvals_preserved": preserve_approvals}
+            "history": len(content["expert_history"]), "approvals_preserved": False}

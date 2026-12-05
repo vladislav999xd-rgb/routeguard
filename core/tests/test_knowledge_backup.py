@@ -37,6 +37,9 @@ class KnowledgeBackupTests(TestCase):
             "source_url": "https://cr.minzdrav.gov.ru/", "section": "Раздел теста",
             "source_text": "СИНТЕТИЧЕСКАЯ ФИКСТУРА. Проверяемый интервал 1–2 месяца после события."})[0]
         approve_document(self.source, self.doctor, self.document.pk)
+        # Synthetic medical reviewer simulation for backup tests only. Imports
+        # themselves never confirm that a guideline version is current.
+        GuidelineDocument.objects.filter(pk=self.document.pk).update(current=True)
         self.rule = create_rule_draft(self.source, self.admin, self.document.pk, {
             "identifier": "BACKUP-TEST-RULE", "assignment_kind": "consultation", "service_name": "Контрольная консультация",
             "diagnosis_codes": ["Z00.0"], "conditions": {"stage": "стабильная"}, "required_information": ["stage"],
@@ -56,7 +59,7 @@ class KnowledgeBackupTests(TestCase):
                                        verification_reference="SYNTHETIC QUALIFICATION CHECK")
         return workspace
 
-    def test_command_round_trip_preserves_evidence_and_verified_identity(self):
+    def test_command_round_trip_preserves_evidence_as_inactive_drafts(self):
         target = self.destination()
         with TemporaryDirectory() as folder:
             path = Path(folder) / "knowledge.json"
@@ -67,7 +70,7 @@ class KnowledgeBackupTests(TestCase):
             self.assertNotIn("conclusion", raw)
             self.assertNotIn("api_key", raw)
             self.assertEqual(len(load_backup(path)["expert_history"]), 6)
-            call_command("restore_clinical_knowledge", str(path), workspace=str(target.pk), preserve_approvals=True, verbosity=0)
+            call_command("restore_clinical_knowledge", str(path), workspace=str(target.pk), verbosity=0)
         doc = GuidelineDocument.objects.get(workspace=target)
         rule = ClinicalDeadlineRule.objects.get(workspace=target)
         term = MedicalTermMapping.objects.get(workspace=target)
@@ -75,38 +78,41 @@ class KnowledgeBackupTests(TestCase):
         self.assertEqual((doc.source_text, doc.checksum, doc.source_url), (self.document.source_text, self.document.checksum, self.document.source_url))
         self.assertEqual((rule.conditions, rule.exclusions, rule.evidence_quote), (self.rule.conditions, self.rule.exclusions, self.rule.evidence_quote))
         self.assertEqual((term.icd_code, term.source_reference), (self.term.icd_code, self.term.source_reference))
-        self.assertTrue(doc.expert_verified and rule.expert_verified and term.expert_verified)
-        self.assertEqual(target.events.filter(event_type__in=["guideline_verified", "clinical_rule_verified", "medical_term_verified"]).count(), 3)
+        self.assertFalse(doc.expert_verified or rule.expert_verified or term.expert_verified)
+        self.assertFalse(doc.current)
+        self.assertEqual(target.events.filter(event_type__in=["restored_guideline_verified", "restored_clinical_rule_verified", "restored_medical_term_verified"]).count(), 3)
 
     def test_default_and_unverified_reviewer_downgrade_all_approvals(self):
-        for preserve, verified in ((False, True), (True, False)):
+        for verified in (True, False):
             target = self.destination(verified=verified)
-            result = restore_payload(target, export_payload(self.source)["content"], preserve_approvals=preserve)
+            result = restore_payload(target, export_payload(self.source)["content"])
             self.assertEqual(result["documents"], 1)
             self.assertFalse(GuidelineDocument.objects.get(workspace=target).expert_verified)
+            self.assertFalse(GuidelineDocument.objects.get(workspace=target).current)
             self.assertFalse(ClinicalDeadlineRule.objects.get(workspace=target).expert_verified)
             self.assertFalse(MedicalTermMapping.objects.get(workspace=target).expert_verified)
 
-    def test_changed_credential_reference_prevents_approval_transfer(self):
+    def test_unsigned_backup_cannot_preserve_approvals_even_with_matching_reviewer(self):
         target = self.destination()
-        MedicalReviewer.objects.filter(workspace=target, user=self.doctor).update(verification_reference="DIFFERENT CHECK")
-        restore_payload(target, export_payload(self.source)["content"], preserve_approvals=True)
-        self.assertFalse(GuidelineDocument.objects.get(workspace=target).expert_verified)
-        self.assertFalse(ClinicalDeadlineRule.objects.get(workspace=target).expert_verified)
+        with self.assertRaises(DomainError):
+            restore_payload(target, export_payload(self.source)["content"], preserve_approvals=True)
+        self.assertFalse(GuidelineDocument.objects.filter(workspace=target).exists())
 
     def test_multiple_versions_sections_and_service_terms_survive_round_trip(self):
         base = {"identifier": self.document.identifier, "version": "test-1", "title": self.document.title,
                 "approval_year": 2026, "current": True, "icd_codes": ["Z00.0"], "age_category": "взрослый",
                 "source_url": "https://cr.minzdrav.gov.ru/", "section": "Другой раздел",
                 "source_text": "СИНТЕТИЧЕСКАЯ ФИКСТУРА: второй раздел."}
-        import_documents(self.source, self.admin, base)
+        second = import_documents(self.source, self.admin, base)[0]
+        # Keep a second synthetic section marked current to exercise downgrade.
+        GuidelineDocument.objects.filter(pk=second.pk).update(current=True)
         import_documents(self.source, self.admin, {**base, "version": "test-0", "current": False, "section": "Исторический раздел"})
         create_term_draft(self.source, self.admin, {"kind": "service", "term": "УЗИ (учебное)",
             "canonical_term": "Синтетическое исследование", "icd_code": "", "source_reference": "SYNTHETIC TERM"})
         target = self.destination()
         restore_payload(target, export_payload(self.source)["content"])
         keys = set(GuidelineDocument.objects.filter(workspace=target).values_list("version", "section", "current"))
-        self.assertEqual(keys, {("test-1", "Раздел теста", True), ("test-1", "Другой раздел", True),
+        self.assertEqual(keys, {("test-1", "Раздел теста", False), ("test-1", "Другой раздел", False),
                                 ("test-0", "Исторический раздел", False)})
         self.assertEqual(MedicalTermMapping.objects.filter(workspace=target).count(), 2)
 
@@ -114,6 +120,11 @@ class KnowledgeBackupTests(TestCase):
         target = self.destination()
         content = export_payload(self.source)["content"]
         content["documents"].append(dict(content["documents"][0]))
+        with self.assertRaises(DomainError):
+            restore_payload(target, content)
+        self.assertFalse(GuidelineDocument.objects.filter(workspace=target).exists())
+        content = export_payload(self.source)["content"]
+        content["documents"][0]["current"] = "false"
         with self.assertRaises(DomainError):
             restore_payload(target, content)
         self.assertFalse(GuidelineDocument.objects.filter(workspace=target).exists())

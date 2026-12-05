@@ -71,6 +71,9 @@ def import_documents(workspace, user, payload, *, extract_sections=False):
         raise DomainError("Требуется HTTPS-ссылка на официальный рубрикатор Минздрава.")
     if type(data["current"]) is not bool or type(data["approval_year"]) is not int or not 1900 <= data["approval_year"] <= 2100:
         raise DomainError("Проверьте год и статус версии.")
+    # The supplied status describes a claim in the import file, not a medical
+    # confirmation that this exact version may be used for deadline rules.
+    data["current"] = False
     data["icd_codes"] = _codes(data["icd_codes"])
     sections = split_sections(data["source_text"], data["section"]) if extract_sections else [(data["section"], data["source_text"])]
     rows = []

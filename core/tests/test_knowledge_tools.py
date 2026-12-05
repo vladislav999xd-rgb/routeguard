@@ -40,6 +40,8 @@ class KnowledgeTests(TestCase):
         row = import_documents(self.workspace,self.admin,self.payload)[0]
         with self.assertRaises(DomainError):approve_document(self.workspace,self.admin,row.pk)
         approve_document(self.workspace,self.doctor,row.pk)
+        # Synthetic fixture: simulate a separate medical check of current status.
+        GuidelineDocument.objects.filter(pk=row.pk).update(current=True)
         rule = create_rule_draft(self.workspace,self.admin,row.pk,{"identifier":"TEST-RULE","assignment_kind":"consultation",
             "service_name":"Контрольная консультация","diagnosis_codes":["Z00.0"],"conditions":{},"required_information":[],"exclusions":{},
             "reference_event":"event:start","minimum_interval":1,"maximum_interval":2,"unit":"months", "evidence_quote":"Проверяемый интервал 1–2 месяца после события."})

@@ -8,12 +8,12 @@ from core.models import Workspace
 
 
 class Command(BaseCommand):
-    help = "Restore a clinical knowledge backup into an empty workspace, without automatic medical approvals."
+    help = "Restore a clinical knowledge backup into an empty workspace as inactive drafts."
 
     def add_arguments(self, parser):
         parser.add_argument("file", help="Private exported clinical knowledge JSON")
         parser.add_argument("--workspace", required=True, help="Existing destination workspace UUID")
-        parser.add_argument("--preserve-approvals", action="store_true", help="Preserve only approvals whose reviewer ID, username, membership and credential reference match")
+        parser.add_argument("--preserve-approvals", action="store_true", help="Retired option; unsigned backups cannot transfer medical approvals")
 
     def handle(self, *args, **options):
         try:
