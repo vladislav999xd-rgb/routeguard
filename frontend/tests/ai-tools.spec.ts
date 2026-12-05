@@ -57,6 +57,8 @@ test('authorized synthetic AI workflow uses explicit actions and reviewed drafts
   await analysis.getByRole('button',{name:'Создать проверенный черновик маршрута'}).click()
   await expect(analysis.getByRole('link',{name:'Открыть черновик маршрута'})).toHaveAttribute('href','/app/routes/2')
   expect(writes).toEqual(['/api/ai/probe/','/api/ai/route/1/script/','/api/ai/generations/11/approve-script/','/api/ai/patient/1/study/','/api/ai/study/2/extract/','/api/ai/study/2/clinical-context/','/api/ai/generations/10/review/'])
+  await page.goto('/app/routes/1')
+  await expect(page.getByRole('button',{name:'Подготовить черновик ИИ',exact:true})).toBeVisible()
   await page.goto('/app/settings')
   await page.getByLabel('Модель анализа заключений и проверки подключения').selectOption('Qwen/server-approved')
   await page.getByRole('button',{name:'Сохранить настройки ИИ'}).click()
