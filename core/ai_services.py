@@ -522,6 +522,7 @@ def communication_script_payload(row, route):
     """A strictly allowlisted DTO; the saved result may never add patient fields."""
     from .ai_assistant import ScriptValidationError
     from .communication_ai import (RESPONSE_CODES, communication_template,
+                                   communication_prompt_version,
                                    render_local_communication_names)
     if row.workspace_id != route.workspace_id or row.route_id != route.pk or row.kind != "communication_script":
         raise DomainError("Сценарий не найден.", status_code=404)
@@ -531,7 +532,7 @@ def communication_script_payload(row, route):
     if invalid_code:
         response_code = ""
     current_hash = communication_context_hash(route, response_code)
-    stale = row.source_hash != current_hash
+    stale = row.source_hash != current_hash or row.prompt_version != communication_prompt_version()
     script = {key: result.get(key) for key in ("scenario", "goal", "opening", "questions", "offer", "closing")}
     structurally_valid = (all(isinstance(script[key], str) and script[key].strip()
                               for key in ("scenario", "goal", "opening", "offer", "closing"))
@@ -576,6 +577,7 @@ def generate_communication_script(workspace, user, route_id, *, response_code=""
     """One explicit, budgeted call. Never retries or sends free text/identifiers."""
     from .communication_ai import (COMMUNICATION_SYSTEM_PROMPT, RESPONSE_CODES,
                                    build_communication_context, communication_template,
+                                   communication_prompt_version,
                                    normalize_communication_wording,
                                    validate_communication_draft, validate_communication_style)
     from .ai_assistant import ScriptValidationError
@@ -587,6 +589,7 @@ def generate_communication_script(workspace, user, route_id, *, response_code=""
         raise DomainError("Выберите организационный ответ из списка.")
     context = build_communication_context(route, response_code)
     source_hash = communication_context_hash(route, response_code)
+    prompt_version = communication_prompt_version()
     control = AIWorkspaceSettings.objects.filter(workspace=workspace).first()
     if control and not control.enabled:
         raise DomainError("ИИ выключен администратором демонстрации.", code="ai_disabled")
@@ -603,7 +606,7 @@ def generate_communication_script(workspace, user, route_id, *, response_code=""
         raise DomainError("Входной текст превышает лимит.")
     reserve = len(raw.encode()) + len(COMMUNICATION_SYSTEM_PROMPT.encode()) + 3000 + config.max_output_tokens + max(
         0, int(getattr(settings, "AI_ADDITIONAL_TOKEN_RESERVE", config.max_output_tokens)))
-    base_fingerprint = hashlib.sha256((str(route.pk) + "communication_script" + source_hash + model + "v1").encode()).hexdigest()
+    base_fingerprint = hashlib.sha256((str(route.pk) + "communication_script" + source_hash + model + prompt_version).encode()).hexdigest()
     if request_key:
         if not isinstance(request_key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,100}", request_key):
             raise DomainError("Некорректный ключ повторного действия.")
@@ -634,7 +637,7 @@ def generate_communication_script(workspace, user, route_id, *, response_code=""
             counter.save(update_fields=["reserved_tokens"])
         row = AIGeneration.objects.create(workspace=workspace, user=user, route=route,
             kind="communication_script", fingerprint=fingerprint, source_hash=source_hash,
-            prompt_version="v1", reserved_tokens=reserve, model=model,
+            prompt_version=prompt_version, reserved_tokens=reserve, model=model,
             result={"response_code": response_code, "context_hash": source_hash,
                     "source": "template", "review_required": True, **communication_template(response_code)})
     started = time.monotonic()
@@ -683,7 +686,8 @@ def generate_communication_script(workspace, user, route_id, *, response_code=""
 
 @transaction.atomic
 def approve_communication_script(workspace, user, generation_id, *, expected_hash, confirmed=False):
-    from .communication_ai import RESPONSE_CODES, build_communication_context, validate_communication_draft
+    from .communication_ai import (RESPONSE_CODES, build_communication_context,
+                                   communication_prompt_version, validate_communication_draft)
     from .ai_assistant import ScriptValidationError
     row = AIGeneration.objects.select_for_update(of=("self",)).filter(
         pk=generation_id, workspace=workspace, kind="communication_script").select_related("route__study").first()
@@ -693,7 +697,9 @@ def approve_communication_script(workspace, user, generation_id, *, expected_has
     if confirmed is not True or not isinstance(expected_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_hash):
         raise DomainError("Подтвердите проверку сценария и текущего состояния маршрута.")
     response_code = row.result.get("response_code", "")
-    if response_code not in RESPONSE_CODES or row.source_hash != expected_hash or row.source_hash != communication_context_hash(row.route, response_code):
+    if (response_code not in RESPONSE_CODES or row.source_hash != expected_hash
+            or row.prompt_version != communication_prompt_version()
+            or row.source_hash != communication_context_hash(row.route, response_code)):
         raise DomainError("Состояние маршрута изменилось. Сформируйте новый сценарий.", status_code=409)
     if row.status == "validated":
         try:

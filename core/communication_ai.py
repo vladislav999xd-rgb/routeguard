@@ -7,6 +7,7 @@ The provider only writes spoken lines; server commands remain separate.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import re
 from datetime import date, datetime
@@ -31,6 +32,8 @@ SAFE_STEP_TITLES = frozenset({
     "Консультация по результатам", "Дополнительное исследование",
     "Повторный приём", "Контрольное исследование",
 })
+
+COMMUNICATION_SCHEMA_VERSION = "v2"
 
 COMMUNICATION_SYSTEM_PROMPT = '''Верни ровно один JSON-объект с полями scenario, goal, opening, questions,
 offer, closing. Все строки на русском языке; questions — массив из 1–2 коротких готовых
@@ -220,10 +223,27 @@ def build_communication_context(route: Route, response_code: str = "") -> dict[s
     }
 
 
+def communication_prompt_version() -> str:
+    """Change the saved version whenever prompt or mandatory checks change."""
+    policy = "\n".join((
+        COMMUNICATION_SCHEMA_VERSION,
+        COMMUNICATION_SYSTEM_PROMPT,
+        ",".join(sorted(RESPONSE_CODES)),
+        ",".join(sorted(SAFE_STEP_TITLES)),
+        inspect.getsource(build_communication_context),
+        inspect.getsource(communication_template),
+        inspect.getsource(validate_communication_draft),
+        inspect.getsource(validate_communication_style),
+        inspect.getsource(normalize_communication_wording),
+    ))
+    return f"{COMMUNICATION_SCHEMA_VERSION}-{hashlib.sha256(policy.encode()).hexdigest()[:16]}"
+
+
 def communication_context_hash(route: Route, response_code: str = "") -> str:
     context = build_communication_context(route, response_code)
     # IDs stay inside the server digest to detect replacement by an equally timed slot.
     state = {
+        "policy_version": communication_prompt_version(),
         "context": context, "route_id": route.pk, "route_status": route.status,
         "route_due_date": route.due_date, "route_attention_reason": route.attention_reason,
         "contact_allowed": route.patient.contact_allowed,

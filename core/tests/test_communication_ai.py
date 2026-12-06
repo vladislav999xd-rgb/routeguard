@@ -1,5 +1,6 @@
 """Synthetic-only, budgeted organisational AI calls with no patient identifiers."""
 
+import inspect
 import json
 from datetime import datetime, timedelta, timezone as datetime_timezone
 from types import SimpleNamespace
@@ -12,7 +13,7 @@ from django.utils import timezone
 from core.ai_services import (approve_communication_script, communication_script_payload,
     generate_communication_script)
 from core.communication_ai import (build_communication_context, communication_context_hash,
-    render_local_communication_names, normalize_communication_wording,
+    communication_prompt_version, render_local_communication_names, normalize_communication_wording,
     validate_communication_draft, validate_communication_style,
     _available_slots, _date, _local_timestamp)
 from core.demo import create_demo_workspace, create_qa_demo_workspace
@@ -357,6 +358,47 @@ class CommunicationAITests(TestCase):
         row = generate_communication_script(self.workspace, self.user, self.route.pk)
         self.assertEqual(row.status, "validated")
         self.assertEqual(row.result["offer"], "Давайте я проверю свободные окошки и предложу варианты.")
+
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_old_prompt_version_is_stale_and_new_generation_keeps_history(self, transport):
+        transport.return_value = self.result()
+        old = generate_communication_script(self.workspace, self.user, self.route.pk)
+        old.prompt_version = "v1"
+        old.fingerprint = "a" * 64
+        old.save(update_fields=["prompt_version", "fingerprint"])
+        self.assertTrue(communication_script_payload(old, self.route)["stale"])
+        with self.assertRaises(DomainError) as error:
+            approve_communication_script(self.workspace, self.user, old.pk,
+                                         expected_hash=old.source_hash, confirmed=True)
+        self.assertEqual(error.exception.status_code, 409)
+        fresh = generate_communication_script(self.workspace, self.user, self.route.pk)
+        self.assertNotEqual(fresh.pk, old.pk)
+        self.assertEqual(fresh.prompt_version, communication_prompt_version())
+        self.assertEqual(AIGeneration.objects.filter(kind="communication_script").count(), 2)
+
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_prompt_and_rule_changes_invalidate_saved_script(self, transport):
+        transport.return_value = self.result()
+        row = generate_communication_script(self.workspace, self.user, self.route.pk)
+        from core.communication_ai import COMMUNICATION_SYSTEM_PROMPT
+        with patch("core.communication_ai.COMMUNICATION_SYSTEM_PROMPT", COMMUNICATION_SYSTEM_PROMPT + "\nУточнение."):
+            self.assertTrue(communication_script_payload(row, self.route)["stale"])
+            self.assertNotEqual(communication_context_hash(self.route), row.source_hash)
+        original_source = inspect.getsource
+        with patch("core.communication_ai.inspect.getsource", side_effect=lambda f: original_source(f) + "\n# rule changed"):
+            self.assertTrue(communication_script_payload(row, self.route)["stale"])
+
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_saved_unconfirmed_patient_consent_cannot_be_approved(self, transport):
+        transport.return_value = self.result()
+        row = generate_communication_script(self.workspace, self.user, self.route.pk)
+        row.result = {**row.result, "closing": "Спасибо. Я передам, что вы готовы выбрать время."}
+        row.save(update_fields=["result"])
+        with self.assertRaises(DomainError):
+            approve_communication_script(self.workspace, self.user, row.pk,
+                                         expected_hash=row.source_hash, confirmed=True)
+        row.refresh_from_db()
+        self.assertIsNone(row.reviewed_at)
 
     @patch("core.ai_services.LLMClient.generate_json")
     def test_changed_route_blocks_approval_and_marks_draft_stale(self, transport):
