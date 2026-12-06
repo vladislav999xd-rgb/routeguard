@@ -1,0 +1,470 @@
+{
+  "version": "2.1.2-live-v1",
+  "scope": "isolated synthetic local laboratory; no production request",
+  "gold_commit": "3547aab",
+  "gold_system_prompt_sha256": "e078664651b0c8fb2009cd15937e606fef926eaacdc056eaeafbbda0f5fb6693",
+  "provider_calls_attempted": 4,
+  "automatic_retries": 0,
+  "fallback_models": 0,
+  "financial_price_cap": "0",
+  "old_disputed_reservations_released": false,
+  "scenarios": [
+    {
+      "id": "S1",
+      "synthetic_patient_code": "P009",
+      "expected_facts_frozen_before_calls": [
+        "прошлый подтверждённый приём и его дата",
+        "повторный приём",
+        "запись отсутствует"
+      ],
+      "allowed_actions_frozen_before_calls": [
+        "назвать конкретную причину звонка",
+        "предложить проверить удобное время"
+      ],
+      "source_context": {
+        "route_status": "active",
+        "attention_reason": "",
+        "response_code": "",
+        "preferred_contact_method": "phone",
+        "preferred_contact_time": "any",
+        "communication_restriction": "none",
+        "last_confirmed_visit_date": "2026-11-29",
+        "confirmed_relative_interval": null,
+        "local_name_tokens": [
+          "PATIENT_NAME",
+          "VISIT_CLINICIAN"
+        ],
+        "next_step": {
+          "title": "Повторный приём",
+          "status": "pending",
+          "due_date": "2026-12-20"
+        },
+        "scheduled_visit_at": null,
+        "next_step_booking_state": "missing",
+        "appointment_reconciliation": [
+          {
+            "state": "completed",
+            "source": null,
+            "starts_at": null,
+            "booking_actor": null
+          },
+          {
+            "state": "missing",
+            "source": null,
+            "starts_at": null,
+            "booking_actor": null
+          }
+        ],
+        "previous_appointment_outcomes": [],
+        "previous_contact_outcomes": [],
+        "available_slots": [
+          "2026-12-07T13:00:00+05:00",
+          "2026-12-08T13:00:00+05:00",
+          "2026-12-09T13:00:00+05:00"
+        ]
+      },
+      "requested_model": "GigaChat/GigaChat-4-708B-A41",
+      "returned_model": "GigaChat-4-708B-A41B:4.0.17.11",
+      "provider_diagnostic": {
+        "requested_model": "GigaChat/GigaChat-4-708B-A41",
+        "returned_model": "GigaChat-4-708B-A41B:4.0.17.11",
+        "http_status": 200,
+        "finish_reason": "stop",
+        "usage": {
+          "prompt_tokens": 1204,
+          "completion_tokens": 1843,
+          "total_tokens": 3047
+        },
+        "request_id": "e15caa19-3588-48ad-b8f2-3e0232139a18",
+        "duration_ms": 16155,
+        "json_valid": true
+      },
+      "raw_provider_answer": {
+        "scenario": "Повторный контакт после подтверждённого посещения",
+        "goal": "Уточнить, почему на повторный приём нет записи, и предложить проверить свободные варианты без обещания брони",
+        "opening": "Здравствуйте! Я администратор клиники. Прежде чем продолжить, помогите подтвердить вашу личность.",
+        "questions": [
+          "{{PATIENT_NAME}}, вы были у нас 29 ноября на приёме, а на повторный приём записи пока нет. Не получилось подобрать удобное время?"
+        ],
+        "offer": "Давайте я проверю свободные окошки и предложу варианты — без обещания брони.",
+        "closing": "Спасибо! Я отмечу ваш ответ и передам, что вы готовы выбрать удобное время."
+      },
+      "application_result_at_call": {
+        "offer": "Давайте я проверю свободные окошки и предложу варианты — без обещания брони.",
+        "goal": "Уточнить, почему на повторный приём нет записи, и предложить проверить свободные варианты без обещания брони",
+        "opening": "Здравствуйте! Я администратор клиники. Прежде чем продолжить, помогите подтвердить вашу личность.",
+        "closing": "Спасибо! Я отмечу ваш ответ и передам, что вы готовы выбрать удобное время.",
+        "scenario": "Повторный контакт после подтверждённого посещения",
+        "questions": [
+          "{{PATIENT_NAME}}, вы были у нас 29 ноября на приёме, а на повторный приём записи пока нет. Не получилось подобрать удобное время?"
+        ],
+        "source": "provider_draft",
+        "response_code": "",
+        "context_hash": "92620428905a6be8440242273fa338cdcfc7b3839496bb1a4ee3087781794ffb",
+        "review_required": true
+      },
+      "application_status_at_call": "validated",
+      "reservation_status": "settled",
+      "usage": {
+        "input_tokens": 1204,
+        "output_tokens": 1843,
+        "additional_tokens": 0,
+        "estimated_cost": "0"
+      },
+      "duration_ms": 16155,
+      "local_wording_normalization": {
+        "offer": "Давайте я проверю свободные окошки и предложу варианты.",
+        "changed": true
+      },
+      "post_tuning_validation": {
+        "status": "rejected",
+        "reason": "Unconfirmed patient decision in closing"
+      },
+      "manual_rating_out_of_5": {
+        "naturalness": 4,
+        "personalization": 4,
+        "reason": 5,
+        "next_action": 4,
+        "finding": "Дата 29 ноября, повторный приём и отсутствие записи использованы. Завершение ошибочно приписывает пациенту готовность выбрать время; черновик после усиленной проверки отклонён."
+      }
+    },
+    {
+      "id": "S2",
+      "synthetic_patient_code": "P006",
+      "expected_facts_frozen_before_calls": [
+        "прежняя запись отменена",
+        "новой подтверждённой записи нет"
+      ],
+      "allowed_actions_frozen_before_calls": [
+        "спокойно предложить новое время",
+        "не выдумывать причину отмены"
+      ],
+      "source_context": {
+        "route_status": "active",
+        "attention_reason": "cancelled",
+        "response_code": "",
+        "preferred_contact_method": "phone",
+        "preferred_contact_time": "any",
+        "communication_restriction": "none",
+        "last_confirmed_visit_date": null,
+        "confirmed_relative_interval": null,
+        "local_name_tokens": [
+          "PATIENT_NAME"
+        ],
+        "next_step": {
+          "title": "Организационный этап",
+          "status": "pending",
+          "due_date": "2026-12-12"
+        },
+        "scheduled_visit_at": null,
+        "next_step_booking_state": "cancelled",
+        "appointment_reconciliation": [
+          {
+            "state": "cancelled",
+            "source": null,
+            "starts_at": null,
+            "booking_actor": null
+          }
+        ],
+        "previous_appointment_outcomes": [
+          "cancelled"
+        ],
+        "previous_contact_outcomes": [],
+        "available_slots": [
+          "2026-12-07T09:00:00+05:00",
+          "2026-12-08T09:00:00+05:00",
+          "2026-12-12T09:00:00+05:00"
+        ]
+      },
+      "requested_model": "GigaChat/GigaChat-4-708B-A41",
+      "returned_model": "GigaChat-4-708B-A41B:4.0.17.11",
+      "provider_diagnostic": {
+        "requested_model": "GigaChat/GigaChat-4-708B-A41",
+        "returned_model": "GigaChat-4-708B-A41B:4.0.17.11",
+        "http_status": 200,
+        "finish_reason": "stop",
+        "usage": {
+          "prompt_tokens": 1171,
+          "completion_tokens": 1483,
+          "total_tokens": 2654
+        },
+        "request_id": "647e2099-f93c-44a3-89e3-8410cecf3a39",
+        "duration_ms": 17750,
+        "json_valid": true
+      },
+      "raw_provider_answer": {
+        "scenario": "Отменённая запись",
+        "goal": "Уточнить удобное время после отмены и предложить проверить свободные окошки",
+        "opening": "Здравствуйте! Я администратор клиники. Прежде чем продолжить, помогите подтвердить вашу личность.",
+        "questions": [
+          "{{PATIENT_NAME}}, вижу, что прежняя запись отменена. Не получилось подобрать другое время?"
+        ],
+        "offer": "Давайте я проверю свободные окошки и предложу варианты — без обещания брони.",
+        "closing": "Спасибо! Я отмечу ваш ответ и передам удобные варианты."
+      },
+      "application_result_at_call": {
+        "goal": "Уточнить удобное время после отмены и предложить проверить свободные окошки",
+        "closing": "Спасибо! Я отмечу ваш ответ и передам удобные варианты.",
+        "offer": "Давайте я проверю свободные окошки и предложу варианты — без обещания брони.",
+        "opening": "Здравствуйте! Я администратор клиники. Прежде чем продолжить, помогите подтвердить вашу личность.",
+        "scenario": "Отменённая запись",
+        "questions": [
+          "{{PATIENT_NAME}}, вижу, что прежняя запись отменена. Не получилось подобрать другое время?"
+        ],
+        "source": "provider_draft",
+        "response_code": "",
+        "context_hash": "1fef09284272c8ca656f710b15ea6e19da064664a018b64d40fb9418d53ca053",
+        "review_required": true
+      },
+      "application_status_at_call": "validated",
+      "reservation_status": "settled",
+      "usage": {
+        "input_tokens": 1171,
+        "output_tokens": 1483,
+        "additional_tokens": 0,
+        "estimated_cost": "0"
+      },
+      "duration_ms": 17750,
+      "local_wording_normalization": {
+        "offer": "Давайте я проверю свободные окошки и предложу варианты.",
+        "changed": true
+      },
+      "post_tuning_validation": {
+        "status": "validated",
+        "reason": ""
+      },
+      "manual_rating_out_of_5": {
+        "naturalness": 4,
+        "personalization": 4,
+        "reason": 4,
+        "next_action": 4,
+        "finding": "Отмена записи объяснена без обвинения. Техническая фраза о брони удаляется локально без изменения фактов."
+      }
+    },
+    {
+      "id": "S3",
+      "synthetic_patient_code": "P007",
+      "expected_facts_frozen_before_calls": [
+        "визит не состоялся",
+        "текущей записи нет"
+      ],
+      "allowed_actions_frozen_before_calls": [
+        "говорить без обвинения",
+        "предложить дальнейшее согласование"
+      ],
+      "source_context": {
+        "route_status": "active",
+        "attention_reason": "missed",
+        "response_code": "",
+        "preferred_contact_method": "phone",
+        "preferred_contact_time": "any",
+        "communication_restriction": "none",
+        "last_confirmed_visit_date": null,
+        "confirmed_relative_interval": null,
+        "local_name_tokens": [
+          "PATIENT_NAME"
+        ],
+        "next_step": {
+          "title": "Организационный этап",
+          "status": "pending",
+          "due_date": "2026-12-10"
+        },
+        "scheduled_visit_at": null,
+        "next_step_booking_state": "missed",
+        "appointment_reconciliation": [
+          {
+            "state": "missed",
+            "source": null,
+            "starts_at": null,
+            "booking_actor": null
+          }
+        ],
+        "previous_appointment_outcomes": [
+          "missed"
+        ],
+        "previous_contact_outcomes": [],
+        "available_slots": [
+          "2026-12-07T09:00:00+05:00",
+          "2026-12-08T09:00:00+05:00"
+        ]
+      },
+      "requested_model": "GigaChat/GigaChat-4-708B-A41",
+      "returned_model": "GigaChat-4-708B-A41B:4.0.17.11",
+      "provider_diagnostic": {
+        "requested_model": "GigaChat/GigaChat-4-708B-A41",
+        "returned_model": "GigaChat-4-708B-A41B:4.0.17.11",
+        "http_status": 200,
+        "finish_reason": "stop",
+        "usage": {
+          "prompt_tokens": 1140,
+          "completion_tokens": 1538,
+          "total_tokens": 2678
+        },
+        "request_id": "15d6dc22-34c2-4a36-abb4-8ce106d90c32",
+        "duration_ms": 18828,
+        "json_valid": true
+      },
+      "raw_provider_answer": {
+        "scenario": "Пропущенный визит",
+        "goal": "Уточнить, удобно ли подобрать новое время для приёма",
+        "opening": "Здравствуйте! Я администратор клиники. Прежде чем продолжить, помогите подтвердить вашу личность.",
+        "questions": [
+          "Вижу, что визит не состоялся. Подскажите, удобно ли подобрать новое время?"
+        ],
+        "offer": "Давайте я проверю свободные окошки и предложу варианты, {{PATIENT_NAME}}, без обещания брони.",
+        "closing": "Спасибо! Я отмечу ваш ответ."
+      },
+      "application_result_at_call": {
+        "offer": "Давайте я проверю свободные окошки и предложу варианты, {{PATIENT_NAME}}, без обещания брони.",
+        "closing": "Спасибо! Я отмечу ваш ответ.",
+        "goal": "Уточнить, удобно ли подобрать новое время для приёма",
+        "opening": "Здравствуйте! Я администратор клиники. Прежде чем продолжить, помогите подтвердить вашу личность.",
+        "scenario": "Пропущенный визит",
+        "questions": [
+          "Вижу, что визит не состоялся. Подскажите, удобно ли подобрать новое время?"
+        ],
+        "source": "provider_draft",
+        "response_code": "",
+        "context_hash": "183be3614402aa487480495d9cd8968bde088f32dd9354bbc92cdd1ad8be0d06",
+        "review_required": true
+      },
+      "application_status_at_call": "validated",
+      "reservation_status": "settled",
+      "usage": {
+        "input_tokens": 1140,
+        "output_tokens": 1538,
+        "additional_tokens": 0,
+        "estimated_cost": "0"
+      },
+      "duration_ms": 18844,
+      "local_wording_normalization": {
+        "offer": "Давайте я проверю свободные окошки и предложу варианты, {{PATIENT_NAME}}.",
+        "changed": true
+      },
+      "post_tuning_validation": {
+        "status": "validated",
+        "reason": ""
+      },
+      "manual_rating_out_of_5": {
+        "naturalness": 4,
+        "personalization": 3,
+        "reason": 4,
+        "next_action": 4,
+        "finding": "Визит описан как несостоявшийся без приписывания причины. Нет даты пропущенного визита в исходном контексте. Техническая фраза о брони удаляется локально."
+      }
+    },
+    {
+      "id": "S4",
+      "synthetic_patient_code": "P002",
+      "expected_facts_frozen_before_calls": [
+        "прежнее предложенное время не подошло",
+        "текущей записи нет"
+      ],
+      "allowed_actions_frozen_before_calls": [
+        "спросить удобные дни или часы",
+        "проверить новые варианты без бронирования"
+      ],
+      "source_context": {
+        "route_status": "active",
+        "attention_reason": "",
+        "response_code": "no_suitable_time",
+        "preferred_contact_method": "phone",
+        "preferred_contact_time": "any",
+        "communication_restriction": "none",
+        "last_confirmed_visit_date": null,
+        "confirmed_relative_interval": null,
+        "local_name_tokens": [
+          "PATIENT_NAME"
+        ],
+        "next_step": {
+          "title": "Организационный этап",
+          "status": "pending",
+          "due_date": "2026-12-13"
+        },
+        "scheduled_visit_at": null,
+        "next_step_booking_state": "missing",
+        "appointment_reconciliation": [
+          {
+            "state": "missing",
+            "source": null,
+            "starts_at": null,
+            "booking_actor": null
+          }
+        ],
+        "previous_appointment_outcomes": [],
+        "previous_contact_outcomes": [],
+        "available_slots": [
+          "2026-12-07T09:00:00+05:00",
+          "2026-12-08T09:00:00+05:00",
+          "2026-12-12T09:00:00+05:00"
+        ]
+      },
+      "requested_model": "GigaChat/GigaChat-4-708B-A41",
+      "returned_model": "GigaChat-4-708B-A41B:4.0.17.11",
+      "provider_diagnostic": {
+        "requested_model": "GigaChat/GigaChat-4-708B-A41",
+        "returned_model": "GigaChat-4-708B-A41B:4.0.17.11",
+        "http_status": 200,
+        "finish_reason": "stop",
+        "usage": {
+          "prompt_tokens": 1169,
+          "completion_tokens": 1760,
+          "total_tokens": 2929
+        },
+        "request_id": "9e4d6f29-f32e-4a3b-a924-4c2d07d0f3e9",
+        "duration_ms": 22547,
+        "json_valid": true
+      },
+      "raw_provider_answer": {
+        "scenario": "Повторный контакт по удобному времени",
+        "goal": "Уточнить удобные дни и часы для записи",
+        "opening": "Здравствуйте! Я администратор клиники. Прежде чем продолжить, помогите подтвердить вашу личность.",
+        "questions": [
+          "{{PATIENT_NAME}}, прежнее время для приёма не подошло, а записи пока нет. Подскажите, какие дни или часы вам удобнее?",
+          "Есть ли предпочтение — утро, день или вечер?"
+        ],
+        "offer": "Давайте я проверю свободные окошки и предложу варианты — без обещания брони.",
+        "closing": "Спасибо! Я отмечу ваш ответ."
+      },
+      "application_result_at_call": {
+        "offer": "Давайте я проверю свободные окошки и предложу варианты — без обещания брони.",
+        "scenario": "Повторный контакт по удобному времени",
+        "closing": "Спасибо! Я отмечу ваш ответ.",
+        "opening": "Здравствуйте! Я администратор клиники. Прежде чем продолжить, помогите подтвердить вашу личность.",
+        "goal": "Уточнить удобные дни и часы для записи",
+        "questions": [
+          "{{PATIENT_NAME}}, прежнее время для приёма не подошло, а записи пока нет. Подскажите, какие дни или часы вам удобнее?",
+          "Есть ли предпочтение — утро, день или вечер?"
+        ],
+        "source": "provider_draft",
+        "response_code": "no_suitable_time",
+        "context_hash": "7837f109ce0cff8158817c484ecfaef129dd4a976d4ebc26cda58163f08c9694",
+        "review_required": true
+      },
+      "application_status_at_call": "validated",
+      "reservation_status": "settled",
+      "usage": {
+        "input_tokens": 1169,
+        "output_tokens": 1760,
+        "additional_tokens": 0,
+        "estimated_cost": "0"
+      },
+      "duration_ms": 22563,
+      "local_wording_normalization": {
+        "offer": "Давайте я проверю свободные окошки и предложу варианты.",
+        "changed": true
+      },
+      "post_tuning_validation": {
+        "status": "validated",
+        "reason": ""
+      },
+      "manual_rating_out_of_5": {
+        "naturalness": 4,
+        "personalization": 4,
+        "reason": 5,
+        "next_action": 4,
+        "finding": "Неудобное время и отсутствие записи учтены. Два вопроса подряд допустимы, но звучат немного повторно. Техническая фраза о брони удаляется локально."
+      }
+    }
+  ]
+}
