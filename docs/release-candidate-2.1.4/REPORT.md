@@ -35,7 +35,7 @@
 | TypeScript; production build | PASS; 2435 модулей преобразовано |
 | npm audit `--omit=dev --audit-level=high` | 0 уязвимостей |
 | Целевой Playwright 2.1.4 | 2/2 PASS на desktop, на двух изолированных синтетических базах |
-| PostgreSQL CI | Требует подтверждения после публикации текущего коммита |
+| PostgreSQL CI | [Tests #85](https://github.com/vladislav999xd-rgb/routeguard/actions/runs/47682064453): PostgreSQL 360/360 OK без пропусков; Django и frontend jobs успешны для коммита `371b2e0` |
 | Приватный архив | 140 файлов, манифест проверен, скан секретов PASS |
 
 Архив только локально: `release/medmarshrut-production.zip`. SHA-256: `7457a0c38b162537e0ffd15f4bc1a1bc58db952f4e88185003d97075dd545652`. В архив не попали `.env`, ключи, пароли, локальные базы, публичный установщик и резервные копии. План переключения и отката — [DEPLOYMENT_PLAN.md](DEPLOYMENT_PLAN.md). Публикация не выполнялась.
