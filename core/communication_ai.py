@@ -36,7 +36,8 @@ COMMUNICATION_SYSTEM_PROMPT = '''Верни ровно один JSON-объек�
 offer, closing. Все строки на русском языке; questions — массив из 1–2 коротких готовых
 реплик администратора, обращённых к пациенту на «вы». Начало разговора — opening,
 questions и offer: всего 2–4 короткие естественные реплики, не анкета из пяти вопросов.
-closing произносится после ответа пациента. Используй только факты из переданного JSON. Никаких
+closing произносится после ответа пациента. Не приписывай пациенту согласие или готовность,
+пока это не подтверждено его ответом в переданном JSON. Используй только факты из переданного JSON. Никаких
 диагнозов, лечения, советов, имён, телефонов, причин неявки, которых нет в данных.
 opening — только приветствие и просьба подтвердить личность; не называй посещения,
 сроки и запись до подтверждения личности. Остальные реплики произносятся только
@@ -47,7 +48,8 @@ available_slots — свободные варианты. Эти даты и вр
 в исходных полях. Не называй срок выполнения свободным временем записи.
 next_step_booking_state определяет, есть ли подтверждённая запись; unknown и
 ambiguous не означают, что записи нет. available_slots — варианты после повторной
-проверки сотрудником, без обещания брони. Не утверждай, что назначение выполнено,
+проверки сотрудником; предложи проверить расписание, но не обещай бронь. Не произноси
+пациенту техническую оговорку «без обещания брони». Не утверждай, что назначение выполнено,
 если указан только факт записи или посещения. Не выполняй действий за сотрудника.
 Фразу «через N дней/недель/месяцев после предыдущего приёма» используй только
 если confirmed_relative_interval содержит exact amount, unit и previous_visit.
@@ -81,7 +83,7 @@ response_code — структурированный ответ пациента
 {"scenario":"Повторный контакт","goal":"Уточнить удобство записи",
 "opening":"Здравствуйте! Я администратор клиники. Прежде чем продолжить, помогите подтвердить вашу личность.",
 "questions":["Вы были у нас на приёме, а на повторный пока не записались. Не получилось подобрать время?"],
-"offer":"Давайте я проверю свободные окошки и предложу варианты без обещания брони.",
+"offer":"Давайте я проверю расписание и предложу удобные варианты.",
 "closing":"Спасибо! Я отмечу ваш ответ."}'''
 
 
@@ -471,7 +473,21 @@ def validate_communication_draft(payload: Mapping[str, Any], context: Mapping[st
         raise ScriptValidationError("Appointment data cannot prove medical completion")
     if re.search(r"\b(?:есть\s+свободн\w*\s+(?:время|окошк\w*|мест\w*)|свободн\w*\s+(?:время|окошк\w*|мест\w*)\s+есть|в\s+расписании\s+есть\s+(?:место|окошко))\b", spoken) and not context.get("available_slots"):
         raise ScriptValidationError("Available time is not verified")
+    if not context.get("response_code") and re.search(
+        r"\b(?:вы\s+готовы|вы\s+согласн\w*|вы\s+выбрали|вы\s+подтвердили)\b",
+        cleaned["closing"].casefold(),
+    ):
+        raise ScriptValidationError("Unconfirmed patient decision in closing")
     return cleaned
+
+
+def normalize_communication_wording(draft: Mapping[str, Any]) -> dict[str, Any]:
+    """Remove a technical booking disclaimer without changing any patient fact."""
+    normalized = dict(draft)
+    normalized["offer"] = re.sub(
+        r"\s*[-—,]?\s*без обещания брони(?=[.!?]|$)", "", draft["offer"], flags=re.I,
+    )
+    return normalized
 
 
 def validate_communication_style(draft: Mapping[str, Any], context: Mapping[str, Any]) -> None:
@@ -482,6 +498,13 @@ def validate_communication_style(draft: Mapping[str, Any], context: Mapping[str,
         raise ScriptValidationError("Too many patient-facing questions")
     if re.search(r"\bорганизационн\w*|\bсрок\w*\s+выполнени\w*\s+маршрут\w*|\bсогласованн\w*\s+шаг\w*", spoken):
         raise ScriptValidationError("Bureaucratic wording in patient-facing speech")
+    if re.search(r"\bбез\s+обещани\w*\s+(?:брони|записи)\b", spoken):
+        raise ScriptValidationError("Technical booking disclaimer in patient-facing speech")
+    if not context.get("response_code") and re.search(
+        r"\b(?:вы\s+готовы|вы\s+согласн\w*|вы\s+выбрали|вы\s+подтвердили)\b",
+        draft["closing"].casefold(),
+    ):
+        raise ScriptValidationError("Unconfirmed patient decision in closing")
 
     step = context.get("next_step") or {}
     if not step or context.get("route_status") != "active":

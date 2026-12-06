@@ -576,6 +576,7 @@ def generate_communication_script(workspace, user, route_id, *, response_code=""
     """One explicit, budgeted call. Never retries or sends free text/identifiers."""
     from .communication_ai import (COMMUNICATION_SYSTEM_PROMPT, RESPONSE_CODES,
                                    build_communication_context, communication_template,
+                                   normalize_communication_wording,
                                    validate_communication_draft, validate_communication_style)
     from .ai_assistant import ScriptValidationError
     route = Route.objects.filter(pk=route_id, workspace=workspace).select_related("study").first()
@@ -650,7 +651,7 @@ def generate_communication_script(workspace, user, route_id, *, response_code=""
         row.returned_model = getattr(provider_result, "returned_model", "") or ""
         from .ai_extraction import normalize_response_structure
         draft = validate_communication_draft(
-            normalize_response_structure(provider_result.payload, kind="script"), context)
+            normalize_communication_wording(normalize_response_structure(provider_result.payload, kind="script")), context)
         validate_communication_style(draft, context)
         row.result = {**draft, "source": "provider_draft", "response_code": response_code,
                       "context_hash": source_hash, "review_required": True}

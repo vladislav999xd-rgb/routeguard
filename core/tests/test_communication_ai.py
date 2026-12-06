@@ -12,7 +12,8 @@ from django.utils import timezone
 from core.ai_services import (approve_communication_script, communication_script_payload,
     generate_communication_script)
 from core.communication_ai import (build_communication_context, communication_context_hash,
-    render_local_communication_names, validate_communication_draft, validate_communication_style,
+    render_local_communication_names, normalize_communication_wording,
+    validate_communication_draft, validate_communication_style,
     _available_slots, _date, _local_timestamp)
 from core.demo import create_demo_workspace, create_qa_demo_workspace
 from core.exceptions import DomainError
@@ -213,6 +214,30 @@ class CommunicationAITests(TestCase):
                 with self.assertRaises(ValueError):
                     validate_communication_style(draft, context)
 
+    def test_new_provider_script_does_not_invent_patient_decision_or_use_technical_disclaimer(self):
+        context = {"route_status": "active", "next_step": {"title": "Организационный этап"}}
+        for field, line in (
+            ("closing", "Я передам, что вы готовы выбрать удобное время."),
+            ("closing", "Я отмечу, что вы согласны на повторный звонок."),
+            ("offer", "Я предложу варианты без обещания брони."),
+        ):
+            with self.subTest(field=field, line=line):
+                draft = safe_reply()
+                draft[field] = line
+                with self.assertRaises(ValueError):
+                    validate_communication_style(draft, context)
+        draft = safe_reply()
+        draft["closing"] = "Я передам, что вы готовы выбрать удобное время."
+        with self.assertRaises(ValueError):
+            validate_communication_draft(draft, context)
+
+    def test_technical_disclaimer_is_removed_without_changing_other_words(self):
+        draft = safe_reply()
+        draft["offer"] = "Давайте я проверю свободные окошки и предложу варианты — без обещания брони."
+        normalized = normalize_communication_wording(draft)
+        self.assertEqual(normalized["offer"], "Давайте я проверю свободные окошки и предложу варианты.")
+        self.assertEqual(normalized["questions"], draft["questions"])
+
     def test_booking_claims_require_verified_state_and_completion_is_never_inferred(self):
         context = {"next_step": None, "available_slots": [], "next_step_booking_state": "unknown"}
         for line in ("Вы записаны на приём.", "Запись есть.", "Запись отсутствует.",
@@ -323,6 +348,15 @@ class CommunicationAITests(TestCase):
         self.assertFalse(communication_script_payload(approved, self.route)["review_required"])
         self.assertEqual(generate_communication_script(self.workspace, self.user, self.route.pk).pk, row.pk)
         self.assertEqual(transport.call_count, 1)
+
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_generation_removes_technical_disclaimer_before_saving_draft(self, transport):
+        answer = safe_reply()
+        answer["offer"] = "Давайте я проверю свободные окошки и предложу варианты — без обещания брони."
+        transport.return_value = self.result(answer)
+        row = generate_communication_script(self.workspace, self.user, self.route.pk)
+        self.assertEqual(row.status, "validated")
+        self.assertEqual(row.result["offer"], "Давайте я проверю свободные окошки и предложу варианты.")
 
     @patch("core.ai_services.LLMClient.generate_json")
     def test_changed_route_blocks_approval_and_marks_draft_stale(self, transport):
