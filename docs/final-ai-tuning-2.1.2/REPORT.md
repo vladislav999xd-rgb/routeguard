@@ -39,5 +39,6 @@
 - `manage.py check` и `makemigrations --check --dry-run`: успешно, новых миграций нет.
 - Frontend `npm run typecheck` и `npm run build`: успешно. Интерфейс не изменялся, повтор полного Playwright-набора не требуется.
 - `npm audit --omit=dev`: сервис npm audit оборвал TLS-соединение; результат проверки уязвимостей недоступен, это не означает отсутствие уязвимостей.
+- [GitHub Actions Tests #80](https://github.com/vladislav999xd-rgb/routeguard/actions/runs/47666139895) для коммита `29da988`: **успешно**. PostgreSQL job выполнил 356 тестов, `OK`, без пропусков; также прошли Django job и frontend job, включая `npm audit --audit-level=high` и production build. Таким образом, сетевой сбой локального npm audit компенсирован успешной проверкой в CI.
 
 Публикации на SprintHost и новых запросов к модели после четырёх испытаний не было.
