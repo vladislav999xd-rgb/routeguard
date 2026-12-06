@@ -4,7 +4,7 @@
 |---|---|
 | Ветка | `feature/admin-workspace-2-1`; `main` и `exhibition-2026` не менялись |
 | Backend и миграции | Django check PASS; dry-run миграций PASS; 360 локальных тестов OK, 2 SQLite skips |
-| PostgreSQL | Подтвердить GitHub Actions на итоговом опубликованном коммите |
+| PostgreSQL | GitHub Actions Tests #82 для `a679fd8`: 360 тестов, OK; все три job успешны |
 | Frontend | TypeScript PASS; production build PASS; npm audit: 0 уязвимостей |
 | Браузер | 4 целевых теста 2.1.3 и 1 сквозной существующий тест PASS; полный Tab и визуальная приёмка рендеров остаются |
 | ИИ S1 | Один реальный ответ получен; при вызове отклонён; после исправления правила прошёл только офлайн-проверку. Новый живой запрос не выполнялся |

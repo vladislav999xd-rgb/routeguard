@@ -26,7 +26,7 @@
 ## Проверки и релиз
 
 - `manage.py check` — 0 ошибок; `makemigrations --check --dry-run` — изменений схемы нет.
-- Локальный backend: **360 тестов**, OK, 2 пропущены для SQLite; PostgreSQL проверяется отдельно в GitHub Actions после push.
+- Локальный backend: **360 тестов**, OK, 2 пропущены для SQLite. [GitHub Actions Tests #82](https://github.com/vladislav999xd-rgb/routeguard/actions/runs/47677777610) для коммита `a679fd8`: PostgreSQL **360 тестов, OK, без пропусков**; Django и frontend jobs также завершились успешно.
 - TypeScript typecheck и production build — успешно; `npm audit --omit=dev --audit-level=high` — **0 уязвимостей**.
 - Целевые Playwright-проверки 2.1.3 — **4 пройдены** на desktop, включая viewport 360 px; дополнительный существующий сквозной тест контакта, записи и аналитики — **1 пройден**. Первые прогоны новых тестов выявили ошибки фикстуры и ожиданий; после исправления финальный целевой прогон завершился успешно.
 - Приватный архив: `release/medmarshrut-production.zip`, **140 файлов**. Манифест перепроверен по SHA-256 каждого файла; проверка не нашла `.env`, ключ, локальную БД, пароль, установщик и резервные копии.
