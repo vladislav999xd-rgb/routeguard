@@ -487,7 +487,7 @@ def validate_communication_draft(payload: Mapping[str, Any], context: Mapping[st
     booking_state = context.get("next_step_booking_state", "unknown")
     if re.search(r"\b(?:вы\s+(?:уже\s+|теперь\s+)?записаны|вас\s+записали|у\s+вас\s+есть\s+запись|запись\s+(?:есть|подтверждена))\b", spoken) and booking_state != "scheduled":
         raise ScriptValidationError("Existing booking is not verified")
-    if re.search(r"\b(?:не\s+записал\w*|запис[ьи]\s+(?:нет|отсутствует|не\s+найден[ао])|нет\s+записи|не\s+вижу\s+(?:подтвержд[её]нной\s+)?записи|пока\s+не\s+записаны|ещ[её]\s+не\s+записал\w*)\b", spoken) and booking_state not in {"missing", "cancelled", "missed"}:
+    if re.search(r"\b(?:не\s+записал\w*|запис[ьи]\s+(?:(?:на\s+(?:него|не[её]|повторный\s+при[её]м)\s+)?(?:нет|пока\s+нет)|отсутствует|не\s+найден[ао])|нет\s+записи|не\s+вижу\s+(?:подтвержд[её]нной\s+)?записи|пока\s+не\s+записаны|ещ[её]\s+не\s+записал\w*)\b", spoken) and booking_state not in {"missing", "cancelled", "missed"}:
         raise ScriptValidationError("Missing booking is not verified")
     if re.search(r"\b(?:назначение\s+выполнено|этап\s+заверш[её]н|обследование\s+пройдено|услуга\s+оказана)\b", spoken):
         raise ScriptValidationError("Appointment data cannot prove medical completion")
@@ -544,7 +544,7 @@ def validate_communication_style(draft: Mapping[str, Any], context: Mapping[str,
             raise ScriptValidationError("Confirmed previous visit is missing from the conversation")
     state = context.get("next_step_booking_state")
     if state == "missing" and not re.search(
-        r"\b(?:не\s+записал\w*|запис[ьи]\s+(?:нет|пока\s+нет)|нет\s+записи|пока\s+не\s+записан\w*|не\s+вижу\s+записи|запись\s+не\s+оформлена)\b",
+        r"\b(?:не\s+записал\w*|запис[ьи]\s+(?:на\s+(?:него|не[её]|повторный\s+при[её]м)\s+)?(?:нет|пока\s+нет)|нет\s+записи|пока\s+не\s+записан\w*|не\s+вижу\s+записи|запись\s+не\s+оформлена)\b",
         spoken,
     ):
         raise ScriptValidationError("Confirmed absence of booking is missing")

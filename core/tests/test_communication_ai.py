@@ -239,6 +239,19 @@ class CommunicationAITests(TestCase):
         self.assertEqual(normalized["offer"], "Давайте я проверю свободные окошки и предложу варианты.")
         self.assertEqual(normalized["questions"], draft["questions"])
 
+    def test_confirmed_absence_accepts_natural_reference_to_repeat_visit(self):
+        context = {"route_status": "active", "last_confirmed_visit_date": "2026-11-29",
+                   "next_step": {"title": "Повторный приём"}, "next_step_booking_state": "missing",
+                   "available_slots": []}
+        draft = safe_reply()
+        draft["questions"] = [
+            "Вы были у нас 29 ноября. Вам рекомендовали повторный приём, но записи на него пока нет. Не получилось подобрать удобное время?"
+        ]
+        checked = validate_communication_draft(draft, context)
+        self.assertIsNone(validate_communication_style(checked, context))
+        with self.assertRaises(ValueError):
+            validate_communication_draft(draft, {**context, "next_step_booking_state": "unknown"})
+
     def test_booking_claims_require_verified_state_and_completion_is_never_inferred(self):
         context = {"next_step": None, "available_slots": [], "next_step_booking_state": "unknown"}
         for line in ("Вы записаны на приём.", "Запись есть.", "Запись отсутствует.",
