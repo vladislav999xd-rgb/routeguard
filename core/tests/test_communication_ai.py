@@ -12,7 +12,8 @@ from django.utils import timezone
 from core.ai_services import (approve_communication_script, communication_script_payload,
     generate_communication_script)
 from core.communication_ai import (build_communication_context, communication_context_hash,
-    render_local_communication_names, validate_communication_draft, _available_slots, _date, _local_timestamp)
+    render_local_communication_names, validate_communication_draft, validate_communication_style,
+    _available_slots, _date, _local_timestamp)
 from core.demo import create_demo_workspace, create_qa_demo_workspace
 from core.exceptions import DomainError
 from core.llm_client import LLMError
@@ -23,9 +24,9 @@ from core.models import (AIBudget, AIGeneration, AppointmentFeedEvent, Facility,
 def safe_reply():
     return {"scenario": "Уточнение записи", "goal": "Согласовать следующий шаг",
         "opening": "Здравствуйте! Я администратор клиники. Прежде чем продолжить, помогите подтвердить вашу личность.",
-        "questions": ["Подскажите, удобно ли сейчас обсудить следующий организационный шаг?"],
+        "questions": ["Подскажите, удобно ли сейчас поговорить о записи?"],
         "offer": "Я проверю доступные варианты и предложу время для согласования.",
-        "closing": "Спасибо за ответ. Я зафиксирую согласованное действие."}
+        "closing": "Спасибо за ответ. Я отмечу, какое время вам подходит."}
 
 
 @override_settings(AI_ENABLED=True, AI_MODEL="mock", AI_SCRIPT_MODEL="mock",
@@ -169,6 +170,48 @@ class CommunicationAITests(TestCase):
                 draft["offer"] = unsafe
                 with self.assertRaises(ValueError):
                     validate_communication_draft(draft, context)
+
+    def test_new_provider_script_explains_verified_repeat_visit_without_jargon(self):
+        context = {
+            "route_status": "active",
+            "last_confirmed_visit_date": "2026-11-29",
+            "next_step": {"title": "Повторный приём", "due_date": "2026-12-20"},
+            "next_step_booking_state": "missing",
+            "available_slots": [],
+        }
+        draft = safe_reply()
+        draft["questions"] = [
+            "Вы были у нас на приёме 29 ноября. На повторный приём пока не записаны. Не получилось подобрать время?"
+        ]
+        draft["offer"] = "Давайте я проверю свободные окошки и предложу вам варианты."
+        checked = validate_communication_draft(draft, context)
+        self.assertIsNone(validate_communication_style(checked, context))
+        for unsafe in (
+            {"questions": ["Не получилось подобрать время?"]},
+            {"questions": ["Вам нужен повторный приём, а записи пока нет. Не получилось подобрать время?"]},
+            {"questions": ["Вы были у нас на приёме 29 ноября. Поговорим об организационном этапе?"]},
+            {"questions": ["Вы были у нас 29 ноября. На повторный приём пока не записаны. Удобно?", "Когда?", "Какое время?"]},
+        ):
+            candidate = {**draft, **unsafe}
+            with self.subTest(unsafe=unsafe), self.assertRaises(ValueError):
+                validate_communication_style(candidate, context)
+
+    def test_new_provider_script_reflects_cancellation_missed_visit_and_response(self):
+        base = {"route_status": "active", "next_step": {"title": "Организационный этап"}}
+        examples = (
+            ({**base, "next_step_booking_state": "cancelled"}, "Прежняя запись отменена. Давайте проверим другое время?"),
+            ({**base, "next_step_booking_state": "missed"}, "Вижу, что визит не состоялся. Удобно поискать новое время?"),
+            ({**base, "next_step_booking_state": "missing", "response_code": "no_suitable_time"},
+             "Понимаю, прежнее время не подошло, и записи пока нет. Какие дни вам удобнее?"),
+        )
+        for context, question in examples:
+            with self.subTest(context=context):
+                draft = safe_reply()
+                draft["questions"] = [question]
+                self.assertIsNone(validate_communication_style(draft, context))
+                draft["questions"] = ["Давайте обсудим следующий шаг?"]
+                with self.assertRaises(ValueError):
+                    validate_communication_style(draft, context)
 
     def test_booking_claims_require_verified_state_and_completion_is_never_inferred(self):
         context = {"next_step": None, "available_slots": [], "next_step_booking_state": "unknown"}

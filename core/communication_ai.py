@@ -33,9 +33,10 @@ SAFE_STEP_TITLES = frozenset({
 })
 
 COMMUNICATION_SYSTEM_PROMPT = '''Верни ровно один JSON-объект с полями scenario, goal, opening, questions,
-offer, closing. Все строки на русском языке; questions — массив из 1–5 готовых реплик
-администратора, обращённых к пациенту на «вы». Это индивидуальный живой разговор,
-а не подстановка в шаблон. Используй только факты из переданного JSON. Никаких
+offer, closing. Все строки на русском языке; questions — массив из 1–2 коротких готовых
+реплик администратора, обращённых к пациенту на «вы». Начало разговора — opening,
+questions и offer: всего 2–4 короткие естественные реплики, не анкета из пяти вопросов.
+closing произносится после ответа пациента. Используй только факты из переданного JSON. Никаких
 диагнозов, лечения, советов, имён, телефонов, причин неявки, которых нет в данных.
 opening — только приветствие и просьба подтвердить личность; не называй посещения,
 сроки и запись до подтверждения личности. Остальные реплики произносятся только
@@ -52,16 +53,36 @@ ambiguous не означают, что записи нет. available_slots —
 если confirmed_relative_interval содержит exact amount, unit и previous_visit.
 response_code — структурированный ответ пациента; предложи безопасное продолжение
 и организационный следующий шаг, без медицинских выводов.
+В первой реплике ПОСЛЕ подтверждения личности объясни конкретную причину звонка.
+Если есть last_confirmed_visit_date и следующий повторный приём, назови дату прошлого
+посещения как прошлое, следующий приём и отсутствие записи, если оно подтверждено.
+Если запись отменена — спокойно скажи, что она отменена, и предложи проверить другие
+варианты. Если визит пропущен — скажи без обвинения, что визит не состоялся; не
+придумывай причину. Если response_code=no_suitable_time — признай, что прежнее время
+не подошло, и спроси, какие дни или часы удобнее. Не обещай бронь и не произноси
+прошедшие свободные слоты. Врач упоминается только через VISIT_CLINICIAN при наличии
+этого маркера; интервал — только через confirmed_relative_interval.
+В речи пациенту не употребляй «организационный этап», «срок выполнения маршрута»,
+«согласованный организационный шаг» и похожие канцелярские формулировки.
+Вместо этого говори «приём», «визит», «запись», «удобное время», «я проверю расписание».
 Если local_name_tokens содержит PATIENT_NAME или VISIT_CLINICIAN, можешь использовать
 ровно {{PATIENT_NAME}} или {{VISIT_CLINICIAN}} в репликах ПОСЛЕ подтверждения личности.
 Никогда не придумывай имена; локальная система подставит их после проверки.
 
-Пример структуры (слова не копировать):
+Пример стиля при документированном прошлом посещении, повторном приёме и отсутствии
+записи (примерная дата не является фактом для другого пациента): «Вы были у нас
+29 ноября. Вам рекомендовали повторный приём, но записи на него пока нет. Не
+получилось подобрать удобное время? Давайте посмотрим свободные окошки».
+Пример при отмене: «Вижу, что прежняя запись отменена. Давайте проверим другое время».
+Пример при неявке: «Вижу, что визит не состоялся. Подскажите, удобно ли подобрать
+новое время?» Не утверждай, что пациент виноват или почему он не пришёл.
+
+Пример структуры JSON (слова и даты не копировать):
 {"scenario":"Повторный контакт","goal":"Уточнить удобство записи",
 "opening":"Здравствуйте! Я администратор клиники. Прежде чем продолжить, помогите подтвердить вашу личность.",
-"questions":["Подскажите, удобно ли сейчас обсудить следующий организационный шаг?"],
-"offer":"Я проверю доступные варианты и предложу вам время для согласования.",
-"closing":"Спасибо за ответ. Я зафиксирую согласованное действие."}'''
+"questions":["Вы были у нас на приёме, а на повторный пока не записались. Не получилось подобрать время?"],
+"offer":"Давайте я проверю свободные окошки и предложу варианты без обещания брони.",
+"closing":"Спасибо! Я отмечу ваш ответ."}'''
 
 
 def _safe_title(title: str) -> str:
@@ -451,6 +472,50 @@ def validate_communication_draft(payload: Mapping[str, Any], context: Mapping[st
     if re.search(r"\b(?:есть\s+свободн\w*\s+(?:время|окошк\w*|мест\w*)|свободн\w*\s+(?:время|окошк\w*|мест\w*)\s+есть|в\s+расписании\s+есть\s+(?:место|окошко))\b", spoken) and not context.get("available_slots"):
         raise ScriptValidationError("Available time is not verified")
     return cleaned
+
+
+def validate_communication_style(draft: Mapping[str, Any], context: Mapping[str, Any]) -> None:
+    """Quality gate for a new provider draft; the safety validator runs first."""
+    lines = [*draft["questions"], draft["offer"], draft["closing"]]
+    spoken = " ".join(lines).casefold()
+    if len(draft["questions"]) > 2:
+        raise ScriptValidationError("Too many patient-facing questions")
+    if re.search(r"\bорганизационн\w*|\bсрок\w*\s+выполнени\w*\s+маршрут\w*|\bсогласованн\w*\s+шаг\w*", spoken):
+        raise ScriptValidationError("Bureaucratic wording in patient-facing speech")
+
+    step = context.get("next_step") or {}
+    if not step or context.get("route_status") != "active":
+        return
+    title = step.get("title")
+    if title == "Повторный приём" and not re.search(r"\bповторн\w*\s+(?:при[её]м\w*|визит\w*|консультаци\w*)", spoken):
+        raise ScriptValidationError("Reason for repeat visit is missing")
+    if title == "Консультация по результатам" and not re.search(r"\b(?:консультаци\w*|при[её]м\w*)", spoken):
+        raise ScriptValidationError("Reason for consultation is missing")
+    if title in {"Дополнительное исследование", "Контрольное исследование"} and not re.search(r"\bисследовани\w*", spoken):
+        raise ScriptValidationError("Reason for investigation is missing")
+    previous_date = context.get("last_confirmed_visit_date")
+    if previous_date and title in SAFE_STEP_TITLES:
+        variants = _date_variants(previous_date)
+        if not any(match.group().casefold() in variants and _fact_role(line, match.start()) == "previous_visit"
+                   for line in lines for match in UNCONFIRMED_DATE.finditer(line)):
+            raise ScriptValidationError("Confirmed previous visit is missing from the conversation")
+    state = context.get("next_step_booking_state")
+    if state == "missing" and not re.search(
+        r"\b(?:не\s+записал\w*|запис[ьи]\s+(?:нет|пока\s+нет)|нет\s+записи|пока\s+не\s+записан\w*|не\s+вижу\s+записи|запись\s+не\s+оформлена)\b",
+        spoken,
+    ):
+        raise ScriptValidationError("Confirmed absence of booking is missing")
+    if state == "cancelled" and "отмен" not in spoken:
+        raise ScriptValidationError("Cancelled booking is not explained")
+    if state == "missed" and not re.search(r"\b(?:не\s+состоял\w*|пропущен\w*|не\s+удалось\s+прийти)\b", spoken):
+        raise ScriptValidationError("Missed visit is not explained")
+    if re.search(r"\bвы\s+пропустили\b", spoken):
+        raise ScriptValidationError("Blaming language for missed visit")
+    if context.get("response_code") == "no_suitable_time" and not (
+        re.search(r"\b(?:не\s+подошл\w*|неудобн\w*)\b", spoken)
+        and any(re.search(r"\b(?:какое|какие|когда|удобн\w*)\b", line.casefold()) for line in draft["questions"])
+    ):
+        raise ScriptValidationError("Patient's response is not reflected")
 
 
 def communication_template(response_code: str = "") -> dict[str, Any]:
