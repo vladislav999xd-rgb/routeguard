@@ -1,0 +1,21 @@
+id;criterion;status;evidence;limit
+IW-01;Контекст звонка содержит только разрешённые поля;PASS;core/tests/test_communication_ai.py:test_context_is_allowlisted_and_excludes_patient_and_medical_text;Проверка с mock провайдером
+IW-02;Живой текст GigaChat учитывает индивидуальную ситуацию;NOT RUN;Новые внешние запросы запрещены в этом этапе;Требуется отдельное согласование
+IW-03;Медицинские советы и выдуманные даты отклоняются;PASS;core/tests/test_communication_ai.py:test_validator_rejects_unconfirmed_date_medical_claim_and_premature_detail;Невозможно доказать отсутствие всех ошибок модели
+IW-04;Идентификация до показа сведений о посещениях;PASS;frontend/tests/intelligent-workflow.spec.ts;Сотрудник подтверждает личность вручную
+IW-05;Ответ пациента и безопасное продолжение видны в интерфейсе;PASS;frontend/tests/intelligent-workflow.spec.ts;Без автономных звонков
+IW-06;Сценарий устаревает при изменении записи или маршрута;PASS;core/tests/test_communication_ai.py:test_synthetic_booking_event_invalidates_existing_script;Повторное подтверждение требуется
+IW-07;Подтверждение текста и результата сотрудником;PASS;core/tests/test_communication_ai.py:test_changed_route_blocks_approval_and_marks_draft_stale;Исход сохраняется отдельным действием
+IW-08;Существующие записи разных источников не создают лишнюю задачу;PASS;core/tests/test_appointment_sync.py:test_existing_bookings_from_any_actor_suppress_duplicate_booking_task;Синтетический поток
+IW-09;Неизвестный и неоднозначный статус не считается неявкой;PASS;core/tests/test_appointment_sync.py:test_past_booking_without_attendance_status_is_unknown_not_missed;Синтетический поток
+IW-10;Посещение не завершает медицинский этап;PASS;core/tests/test_appointment_sync.py:test_attendance_never_completes_medical_step;Требуется медицинское подтверждение
+IW-11;Мониторинг не дублирует задачи и учитывает повтор проблемы;PASS;core/tests/test_appointment_sync.py:test_cancellation_reschedule_and_repeat_problem_have_one_open_follow_up;Транзакционные проверки на SQLite
+IW-12;Параллельные отменённые этапы сохраняют разные задачи;PASS;core/tests/test_appointment_sync.py:test_parallel_cancelled_steps_keep_distinct_follow_up_tasks;Транзакционные проверки на SQLite
+IW-13;Контакт требует согласия и безопасного демо номера;PASS;core/tests/test_appointment_sync.py:test_patient_contact_requires_consent_and_demo_number;Демо номера непригодны для звонков
+IW-14;Разграничение руководителя и администратора на backend;PASS;core/tests/test_organisational_analytics.py:test_manager_can_view_aggregates_but_front_desk_cannot;Проверено также Playwright
+IW-15;Формулы показателей задокументированы;PASS;core/organisational_analytics.py и docs/intelligent-workflow-2.1/REPORT.md;Без финансовой оценки
+IW-16;Конкурентное бронирование на PostgreSQL;PENDING CI;.github/workflows/tests.yml;Локальный PostgreSQL отсутствует
+IW-17;Существующие Django тесты;PASS;335 тестов 2 SQLite skip;PostgreSQL CI ожидается
+IW-18;TypeScript сборка аудит зависимостей;PASS;npm run typecheck npm audit --omit=dev npm run build;0 уязвимостей
+IW-19;Полный браузерный набор и снимки;PASS;112 Playwright вариантов 50 passed 62 skipped;Пропуски обусловлены условиями тестов
+IW-20;Реальная МИС;NOT IMPLEMENTED;Синтетический источник событий;Потребуется отдельное соглашение и интерфейс
