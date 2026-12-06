@@ -265,6 +265,7 @@ test.describe('front desk workspace 2.1', () => {
     await page.goto(`/app/patients/${bookable!.patient_id}?route=${bookable!.id}`)
     await page.getByRole('button', { name: 'Связаться с пациентом' }).click()
     const contact = page.getByRole('dialog', { name: 'Результат контакта' })
+    await contact.getByLabel('Личность подтверждена').check()
     await expect(contact.getByRole('heading', { name: 'Организационный шаблон звонка' })).toBeVisible()
     await shot(page, project, '09-call-assistant')
     await contact.getByLabel('Результат разговора').selectOption('callback')
@@ -299,6 +300,7 @@ test.describe('front desk workspace 2.1', () => {
 
     await page.getByRole('button', { name: 'Связаться с пациентом' }).click()
     let dialog = page.getByRole('dialog', { name: 'Результат контакта' })
+    await dialog.getByLabel('Личность подтверждена').check()
     await dialog.getByLabel('Результат разговора').selectOption('callback')
     const callbackAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16)
     await dialog.getByLabel('Когда перезвонить').fill(callbackAt)
@@ -310,6 +312,7 @@ test.describe('front desk workspace 2.1', () => {
 
     await page.getByRole('button', { name: 'Связаться с пациентом' }).click()
     dialog = page.getByRole('dialog', { name: 'Результат контакта' })
+    await dialog.getByLabel('Личность подтверждена').check()
     await dialog.getByLabel('Результат разговора').selectOption('needs_doctor')
     await dialog.getByRole('button', { name: 'Сохранить результат' }).click()
     await expect(dialog).toHaveCount(0)

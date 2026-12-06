@@ -59,6 +59,7 @@ import LandingExperience from './landing/LandingExperience'
 import { AiExtractionAction, AiScriptAction, AiSettings, AiStudyWorkflow, canUseAi } from './AiTools'
 import { ClinicalKnowledge } from './ClinicalKnowledge'
 import AdminApp from './admin/AdminApp'
+import ManagerApp from './admin/ManagerApp'
 import { Brand } from './Brand'
 
 const AnalyticsPage = lazy(() => import('./AnalyticsPage'))
@@ -800,6 +801,7 @@ function ProtectedApp() {
   if (!session) return <div className="center-screen"><Loading /></div>
   if (!session.workspace) return <AccessScreen />
   if (session.role === 'front_desk') return <AdminApp session={session} onLogout={async () => { await post('/auth/logout/'); await refresh() }} />
+  if (session.role === 'manager') return <ManagerApp session={session} onLogout={async () => { await post('/auth/logout/'); await refresh() }} />
   return <AppShell><Routes location={location}><Route index element={<Dashboard />} /><Route path="patients" element={<PatientsPage />} /><Route path="patients/new" element={<PatientCreatePage />} /><Route path="patients/:id" element={<PatientPage />} /><Route path="routes" element={<Navigate to="/app/patients" replace />} /><Route path="routes/:id" element={<RouteDetailPage />} /><Route path="tasks" element={<TasksPage />} /><Route path="schedule" element={<SchedulePage />} /><Route path="analytics" element={<Suspense fallback={<Loading />}><AnalyticsPage /></Suspense>} /><Route path="scenarios" element={<ScenariosPage />} /><Route path="settings" element={<SettingsPage />} /><Route path="*" element={<Navigate to="/app" replace />} /></Routes></AppShell>
 }
 
