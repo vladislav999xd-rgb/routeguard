@@ -660,7 +660,7 @@ def generate_communication_script(workspace, user, route_id, *, response_code=""
 def approve_communication_script(workspace, user, generation_id, *, expected_hash, confirmed=False):
     from .communication_ai import RESPONSE_CODES, build_communication_context, validate_communication_draft
     from .ai_assistant import ScriptValidationError
-    row = AIGeneration.objects.select_for_update().filter(
+    row = AIGeneration.objects.select_for_update(of=("self",)).filter(
         pk=generation_id, workspace=workspace, kind="communication_script").select_related("route__study").first()
     if row is None or row.route is None:
         raise DomainError("Сценарий не найден.", status_code=404)
