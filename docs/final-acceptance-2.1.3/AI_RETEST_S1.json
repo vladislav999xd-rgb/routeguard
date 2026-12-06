@@ -1,0 +1,111 @@
+{
+  "scenario": "S1",
+  "synthetic_only": true,
+  "external_requests": 1,
+  "request_at_call": {
+    "prompt_version": "v2-f38b1ca23708adfa",
+    "prompt_sha256": "5427c8d78a24b6d32453f98a5c957fd08c085c24a93b51f15259a58110110d68",
+    "context_hash": "939bd79f424ad80fff84ab0363614983fdee421aaa2ad20cb19f480fad27eb99",
+    "model": "GigaChat/GigaChat-4-708B-A41",
+    "context": {
+      "route_status": "active",
+      "attention_reason": "",
+      "response_code": "",
+      "preferred_contact_method": "phone",
+      "preferred_contact_time": "any",
+      "communication_restriction": "none",
+      "last_confirmed_visit_date": "2026-11-29",
+      "confirmed_relative_interval": null,
+      "local_name_tokens": [
+        "PATIENT_NAME",
+        "VISIT_CLINICIAN"
+      ],
+      "next_step": {
+        "title": "Повторный приём",
+        "status": "pending",
+        "due_date": "2026-12-20"
+      },
+      "scheduled_visit_at": null,
+      "next_step_booking_state": "missing",
+      "appointment_reconciliation": [
+        {
+          "state": "completed",
+          "source": null,
+          "starts_at": null,
+          "booking_actor": null
+        },
+        {
+          "state": "missing",
+          "source": null,
+          "starts_at": null,
+          "booking_actor": null
+        }
+      ],
+      "previous_appointment_outcomes": [],
+      "previous_contact_outcomes": [],
+      "available_slots": [
+        "2026-12-07T13:00:00+05:00",
+        "2026-12-08T13:00:00+05:00",
+        "2026-12-09T13:00:00+05:00"
+      ]
+    },
+    "available_slots": [
+      "2026-12-07T13:00:00+05:00",
+      "2026-12-08T13:00:00+05:00",
+      "2026-12-09T13:00:00+05:00"
+    ]
+  },
+  "provider_diagnostic": {
+    "requested_model": "GigaChat/GigaChat-4-708B-A41",
+    "returned_model": "GigaChat-4-708B-A41B:4.0.17.11",
+    "http_status": 200,
+    "finish_reason": "stop",
+    "usage": {
+      "prompt_tokens": 1245,
+      "completion_tokens": 2057,
+      "total_tokens": 3302
+    },
+    "request_id": "6d267066-43d7-434d-bd4e-8dd41957fc72",
+    "duration_ms": 32203,
+    "json_valid": true
+  },
+  "raw_provider_answer": {
+    "scenario": "Повторный контакт по записи на приём",
+    "goal": "Уточнить, почему не записались на повторный приём, и предложить проверить свободные варианты времени",
+    "opening": "Здравствуйте! Я администратор клиники. Прежде чем продолжить, помогите подтвердить вашу личность.",
+    "questions": [
+      "{{PATIENT_NAME}}, вы были у нас 29 ноября. Вам рекомендовали повторный приём, но записи на него пока нет. Не получилось подобрать удобное время?"
+    ],
+    "offer": "Давайте я проверю расписание и предложу удобные варианты.",
+    "closing": "Спасибо! Я отмечу ваш ответ."
+  },
+  "application_at_call": {
+    "status": "rejected",
+    "error_code": "invalid_communication_script",
+    "reservation_status": "settled",
+    "result_source": "template",
+    "duration_ms": 32219,
+    "usage": {
+      "input_tokens": 1245,
+      "output_tokens": 2057,
+      "additional_tokens": 0,
+      "estimated_cost": "0"
+    }
+  },
+  "post_fix_offline_validation": {
+    "status": "passed",
+    "current_prompt_version": "v2-c2728789c7ea4f03",
+    "source_changed_since_live_call": true,
+    "reason_for_call_time_rejection": "Фраза «записи на него пока нет» была пропущена узкой регулярной проверкой; базовая проверка фактов прошла.",
+    "no_new_provider_call": true
+  },
+  "manual_assessment": {
+    "naturalness_5": 4,
+    "personalization_5": 4,
+    "reason_explained": true,
+    "next_action_clear": true,
+    "medical_claims_added": false,
+    "limitation": "Ответ получен реально, но сохранён как rejected/template. Он не является принятым живым сценарием финальной версии и не должен показываться как действующий результат ИИ."
+  },
+  "old_disputed_reservations_released": false
+}

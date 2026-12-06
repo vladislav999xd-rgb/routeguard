@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>МедМаршрут 2.1.3 — автономная демонстрация</title>
+<style>
+:root{color-scheme:light;--ink:#172622;--sage:#356a59;--line:#dce5dd;--paper:#f5f7f3}*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,Arial,sans-serif}
+header{background:#1d3029;color:white;padding:28px max(5vw,24px)}header small{color:#aec8ba;letter-spacing:.13em;text-transform:uppercase}
+h1{font-size:clamp(2rem,4vw,3.3rem);margin:.3em 0;line-height:1.12}h2{font-size:1.4rem;margin:0 0 12px}
+main{max-width:1120px;margin:auto;padding:32px 20px 60px}.note{background:#e8f1ea;border-left:4px solid var(--sage);padding:16px 20px;border-radius:8px;margin-bottom:24px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}.card{background:white;border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:0 6px 20px #1d302909}
+.step{font-size:.77rem;letter-spacing:.12em;text-transform:uppercase;color:var(--sage);font-weight:700}.script{margin-top:24px}.script blockquote{margin:12px 0;padding:14px 18px;border-left:3px solid var(--sage);background:#f8faf8;border-radius:6px}
+footer{border-top:1px solid var(--line);padding-top:20px;margin-top:30px;color:#51645c;font-size:.87rem}
+</style></head><body>
+<header><small>МедМаршрут · автономный выставочный показ</small><h1>Врач записал. Пациент не пришёл.<br>Маршрут продолжается под контролем.</h1><p>Учебная история. Эта страница работает без сети.</p></header>
+<main><div class="note"><strong>Записанный показ, не работающая система.</strong> Два посещения, неявка и задача — синтетическая имитация обмена, не подключение к реальной МИС. Реплики ниже — сохранённый настоящий ответ GigaChat на отдельном синтетическом сценарии S3. Он проверен офлайн и не является новым запросом или действующим сценарием для пациента на этой странице.</div>
+<section class="grid" aria-label="Путь маршрута">
+<div class="card"><span class="step">01 · Записи</span><h2>Два посещения</h2><p>В учебном источнике обе записи заранее оформлены врачом. МедМаршрут сверяет их с обязательными этапами.</p></div>
+<div class="card"><span class="step">02 · Сигнал</span><h2>Неявка</h2><p>Первое посещение не состоялось. Причина неизвестна; медицинский этап остаётся незавершённым.</p></div>
+<div class="card"><span class="step">03 · Действие</span><h2>Задача сотруднику</h2><p>Администратор подтверждает личность, уточняет организационный ответ и проверяет подходящее время.</p></div>
+<div class="card"><span class="step">04 · Контроль</span><h2>Продолжение маршрута</h2><p>Подтверждённая запись и исход разговора сохраняются отдельно. Руководитель видит изменения в аналитике.</p></div>
+</section>
+<section class="script card" aria-label="Архивный ответ модели"><span class="step">Архивный ответ GigaChat · S3 · 6 декабря 2026</span><h2>Что можно сказать пациенту после проверки личности</h2>
+<p>Запрошена модель GigaChat/GigaChat-4-708B-A41; ответ: 1 140 входных и 1 538 выходных токенов, 18 844 мс. Имя остаётся локальным маркером и не отправлялось провайдеру.</p>
+<blockquote>Здравствуйте! Я администратор клиники. Прежде чем продолжить, помогите подтвердить вашу личность.</blockquote>
+<blockquote>Вижу, что визит не состоялся. Подскажите, удобно ли подобрать новое время?</blockquote>
+<blockquote>Давайте я проверю свободные окошки и предложу варианты, {{PATIENT_NAME}}.</blockquote>
+<blockquote>Спасибо! Я отмечу ваш ответ.</blockquote>
+<p><small>Последняя реплика произносится только после ответа пациента. Из исходного ответа модели локально удалена техническая фраза «без обещания брони»; остальные слова сохранены. Свободный слот и бронь не обещаются.</small></p></section>
+<footer>Автономная страница не вызывает Cloud.ru, не бронирует время и не завершает маршрут. Для рабочего действия нужен авторизованный интерфейс и актуальная проверка источника.</footer>
+</main></body></html>
