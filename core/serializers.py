@@ -163,11 +163,47 @@ class PatientDetailSerializer(PatientListSerializer):
 # fields. Do not reuse the clinical serializers above or pass arbitrary model text.
 SAFE_STEP_TITLE = "Организационный этап"
 SAFE_SERVICE_NAME = "Организационная услуга"
+SAFE_DEMO_SERVICES = frozenset({
+    "Консультация по результатам", "Дополнительное исследование",
+    "Повторный приём", "Контрольное исследование",
+})
+SAFE_DEMO_SPECIALISTS = frozenset({
+    "Смирнова Ирина Львовна", "Котова Мария Павловна",
+    "Родионов Андрей Сергеевич", "Никитина Ольга Юрьевна",
+})
+SAFE_DEMO_FACILITIES = frozenset({"Центр на Лесной", "Клиника на Мира", "Диагностический центр"})
 SAFE_TASK_TITLES = {
     Task.Kind.CALLBACK: "Повторный звонок",
     Task.Kind.FOLLOW_UP: "Следующее организационное действие",
     Task.Kind.REVIEW: "Требуется проверка специалистом",
 }
+
+
+def safe_demo_label(workspace, value, approved, fallback):
+    """Only fixed synthetic catalogue labels may reach a front desk DTO."""
+    return value if workspace.kind == "demo" and value in approved else fallback
+
+
+def coordinator_service_label(service):
+    return safe_demo_label(service.workspace, service.name, SAFE_DEMO_SERVICES, SAFE_SERVICE_NAME)
+
+
+def coordinator_slot_labels(slot):
+    return {
+        "facility_name": safe_demo_label(slot.workspace, slot.facility.name, SAFE_DEMO_FACILITIES, "Площадка"),
+        "specialist_name": safe_demo_label(slot.workspace, slot.specialist.full_name, SAFE_DEMO_SPECIALISTS, "Специалист"),
+    }
+
+
+def coordinator_contact(patient):
+    return {
+        "allowed": patient.contact_allowed,
+        "phone": (patient.contact_phone if patient.contact_allowed and
+                  patient.communication_restriction not in {"no_calls", "do_not_contact"} else None),
+        "preferred_method": patient.preferred_contact_method,
+        "preferred_time": patient.preferred_contact_time,
+        "restriction": patient.communication_restriction,
+    }
 
 
 def coordinator_priority(route):
@@ -182,11 +218,11 @@ def coordinator_step(step):
         appointments.append({
             "id": appointment.id, "status": appointment.status,
             "slot": {"id": slot.id, "starts_at": slot.starts_at, "status": slot.status,
-                     "facility_name": "Площадка", "specialist_name": "Специалист"},
+                     **coordinator_slot_labels(slot)},
         })
     confirmation_count = sum(item.kind == Document.Kind.CONFIRMATION for item in step.documents.all())
-    return {"id": step.id, "sequence": step.sequence, "title": SAFE_STEP_TITLE,
-            "service": step.service_id, "service_name": SAFE_SERVICE_NAME, "status": step.status,
+    return {"id": step.id, "sequence": step.sequence, "title": coordinator_service_label(step.service),
+            "service": step.service_id, "service_name": coordinator_service_label(step.service), "status": step.status,
             "required": step.required, "confirmation_required": step.confirmation_required,
             "due_date": step.due_date, "completed_at": step.completed_at,
             "appointments": appointments,
@@ -223,11 +259,13 @@ def coordinator_route(route, *, detail=False):
                           "total_required": len(required)},
              "appointment_status": appointment_status,
              "priority": coordinator_priority(route),
-             "next_step": ({"id": next_step.id, "title": SAFE_STEP_TITLE, "status": next_step.status,
+             "next_step": ({"id": next_step.id, "title": coordinator_service_label(next_step.service), "status": next_step.status,
                             "due_date": next_step.due_date, "service_id": next_step.service_id}
                            if next_step else None)}
     if detail:
         from .call_assistant import build_call_assistant
+        from .communication_ai import communication_context_hash
+        from .appointment_sync import reconcile_route_appointments
         # This template is reconstructed below without raw step/task/contact text.
         assistant = build_call_assistant(route)
         assistant = {key: assistant[key] for key in ("scenario", "goal", "opening", "questions", "offer", "closing", "full_text", "disclaimer")}
@@ -242,6 +280,9 @@ def coordinator_route(route, *, detail=False):
                         "message": "Организационное действие", "occurred_at": item.occurred_at,
                         "demo_date": item.demo_date} for item in route.events.all()],
             "comments": [], "call_assistant": assistant,
+            "contact": coordinator_contact(route.patient),
+            "communication_context_hash": communication_context_hash(route),
+            "appointment_reconciliation": reconcile_route_appointments(route.workspace, route.pk)["steps"],
         })
     return value
 
@@ -265,10 +306,11 @@ def coordinator_patient(patient, *, detail=False):
     safe_operational["appointment_status"] = value["current_route"]["appointment_status"] if selected else "none"
     if detail:
         value["routes"] = [coordinator_route(route) for route in routes]
+        value["contact"] = coordinator_contact(patient)
     return value
 
 
 def coordinator_slot(slot):
     return {"id": slot.id, "starts_at": slot.starts_at, "status": slot.status,
-            "service": slot.service_id, "service_name": SAFE_SERVICE_NAME,
-            "specialist_name": "Специалист", "facility_name": "Площадка"}
+            "service": slot.service_id, "service_name": coordinator_service_label(slot.service),
+            **coordinator_slot_labels(slot)}

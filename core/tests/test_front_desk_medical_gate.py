@@ -41,6 +41,14 @@ class FrontDeskMedicalGateTests(TestCase):
                 response = client.get(path) if path.endswith("knowledge/") or path.endswith("terms/") else client.post(path)
                 self.assertEqual(response.status_code, 403)
 
+    def test_session_does_not_advertise_medical_capability_to_front_desk(self):
+        client = APIClient()
+        client.force_authenticate(self.user)
+        response = client.get("/api/session/")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["capabilities"]["medical_review"])
+        self.assertFalse(response.data["capabilities"]["knowledge"])
+
     def test_direct_service_calls_cannot_approve_or_revise(self):
         with self.assertRaises(DomainError):
             approve_deadline(self.workspace, self.user, self.proposal.pk)

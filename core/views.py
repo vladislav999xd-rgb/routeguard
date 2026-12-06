@@ -20,8 +20,8 @@ from rest_framework.response import Response
 
 from .demo import create_demo_workspace
 from .exceptions import DomainError
-from .models import Appointment, Comment, ContactResult, Document, Employee, Membership, Patient, Route, RouteStep, ScheduleSlot, Study, Task, Workspace
-from .serializers import EmployeeSerializer, PatientDetailSerializer, PatientListSerializer, RouteDetailSerializer, RouteListSerializer, SlotSerializer, TaskSerializer, coordinator_patient, coordinator_route, coordinator_slot, coordinator_task
+from .models import AIGeneration, Appointment, Comment, ContactResult, Document, Employee, Membership, Patient, Route, RouteStep, ScheduleSlot, Service, Study, Task, Workspace
+from .serializers import EmployeeSerializer, PatientDetailSerializer, PatientListSerializer, RouteDetailSerializer, RouteListSerializer, SlotSerializer, TaskSerializer, coordinator_patient, coordinator_route, coordinator_slot, coordinator_service_label, coordinator_task
 from .services import add_document, assign_route, author_name, audit, book_slot, clinical_slot_bounds, complete_step, confirm_route, create_approved_demo_route, ensure_follow_up_task, executable_steps, patient_operational_info, priority_info, public_demo_route_plans, register_patient, request_slot_task, save_contact
 from .workspace import cleanup_expired_demo_workspaces, get_workspace
 
@@ -36,6 +36,15 @@ def require_front_desk(request):
     workspace = get_workspace(request)
     if not is_front_desk(request, workspace):
         raise DomainError("Доступно только администратору-координатору.", status_code=403)
+    return workspace
+
+
+def require_manager(request):
+    workspace = get_workspace(request)
+    if not request.user.is_authenticated or not Membership.objects.filter(
+        workspace=workspace, user=request.user, role="manager",
+    ).exists():
+        raise DomainError("Доступно только руководителю рабочего пространства.", status_code=403)
     return workspace
 
 
@@ -75,13 +84,15 @@ def spa(request):
 def session_payload(request, workspace):
     membership = Membership.objects.filter(user=request.user, workspace=workspace).first() if request.user.is_authenticated else None
     from .clinical_models import MedicalReviewer
-    medical = bool(membership and MedicalReviewer.objects.filter(workspace=workspace, user=request.user, verified=True).exclude(verification_reference="").exists())
+    medical = bool(membership and membership.role != Membership.Role.FRONT_DESK and
+                   MedicalReviewer.objects.filter(workspace=workspace, user=request.user, verified=True)
+                   .exclude(verification_reference="").exists())
     return {
         "authenticated": request.user.is_authenticated,
         "user": {"username": request.user.username, "name": request.user.get_full_name() or request.user.username} if request.user.is_authenticated else None,
         "workspace": {"id": str(workspace.id), "name": workspace.name, "kind": workspace.kind, "demo_date": workspace.demo_date, "expires_at": workspace.expires_at} if workspace else None,
         "role": membership.role if membership else ("demo" if workspace else None),
-        "capabilities": {"medical_review": medical, "knowledge": bool(medical or (membership and request.user.is_staff and membership.role == Membership.Role.ADMIN))},
+        "capabilities": {"medical_review": medical, "knowledge": bool(medical or (workspace and workspace.kind == Workspace.Kind.DEMO and membership and request.user.is_staff and membership.role == Membership.Role.ADMIN))},
     }
 
 
@@ -262,6 +273,24 @@ def admin_patient_detail(request, patient_id):
     return Response(coordinator_patient(patient, detail=True))
 
 
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_patient_contact(request, patient_id):
+    from .services import update_patient_contact
+
+    workspace = require_front_desk(request)
+    patient = update_patient_contact(
+        workspace, patient_id, request.user,
+        contact_phone=request.data.get("phone", ""),
+        contact_allowed=request.data.get("allowed", False),
+        preferred_contact_method=request.data.get("preferred_method", "none"),
+        preferred_contact_time=request.data.get("preferred_time", "any"),
+        communication_restriction=request.data.get("restriction", "none"),
+    )
+    row = get_object_or_404(patient_queryset(workspace), pk=patient.pk)
+    return Response(coordinator_patient(row, detail=True))
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def admin_routes(request):
@@ -302,6 +331,55 @@ def admin_route_detail(request, route_id):
     workspace = require_front_desk(request)
     route = get_object_or_404(route_queryset(workspace), pk=route_id)
     return Response(coordinator_route(route, detail=True))
+
+
+@api_view(["GET", "POST"])
+@permission_classes([AllowAny])
+def admin_communication_script(request, route_id):
+    from .communication_ai import communication_context_hash
+    from .ai_services import communication_script_payload, generate_communication_script
+
+    workspace = require_front_desk(request)
+    route = get_object_or_404(route_queryset(workspace), pk=route_id)
+    patient = route.patient
+    if (not patient.contact_allowed or patient.preferred_contact_method != Patient.ContactMethod.PHONE or
+            patient.communication_restriction in {Patient.CommunicationRestriction.NO_CALLS,
+                                                  Patient.CommunicationRestriction.DO_NOT_CONTACT}):
+        raise DomainError("Звонок не разрешён для этого контакта.", code="contact_not_allowed", status_code=403)
+    if request.method == "POST":
+        if set(request.data) - {"response_code", "request_key"}:
+            raise DomainError("Допустим только структурированный организационный ответ.")
+        row = generate_communication_script(
+            workspace, request.user, route.pk,
+            response_code=request.data.get("response_code", ""),
+            request_key=request.data.get("request_key", ""),
+        )
+        return Response(communication_script_payload(row, route), status=201)
+    row = AIGeneration.objects.filter(
+        workspace=workspace, route=route, kind="communication_script",
+    ).order_by("-id").first()
+    if row:
+        return Response(communication_script_payload(row, route))
+    template = coordinator_route(route, detail=True)["call_assistant"]
+    return Response({**template, "status": "template", "review_required": True,
+                     "context_hash": communication_context_hash(route), "stale": False})
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_approve_communication_script(request, generation_id):
+    from .ai_services import approve_communication_script, communication_script_payload
+
+    workspace = require_front_desk(request)
+    if set(request.data) - {"context_hash", "confirmed"}:
+        raise DomainError("Неверные поля подтверждения сценария.")
+    row = approve_communication_script(
+        workspace, request.user, generation_id,
+        expected_hash=request.data.get("context_hash", ""),
+        confirmed=request.data.get("confirmed") is True,
+    )
+    route = get_object_or_404(route_queryset(workspace), pk=row.route_id)
+    return Response(communication_script_payload(row, route))
 
 
 @api_view(["GET"])
@@ -361,6 +439,12 @@ def admin_tasks(request):
 def admin_schedule(request):
     workspace = require_front_desk(request)
     queryset = ScheduleSlot.objects.filter(workspace=workspace).select_related("service", "specialist", "facility")
+    service_id = request.query_params.get("service_id")
+    if service_id is not None:
+        if not service_id.isdecimal():
+            raise DomainError("Укажите корректную услугу.")
+        service = get_object_or_404(Service, workspace=workspace, pk=service_id)
+        queryset = queryset.filter(service=service)
     selected_date = request.query_params.get("date", "")
     if selected_date:
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", selected_date):
@@ -397,6 +481,36 @@ def admin_employees(request):
     workspace = require_front_desk(request)
     return Response([{"id": employee.id, "full_name": employee.full_name}
                      for employee in Employee.objects.filter(workspace=workspace, active=True).order_by("full_name", "id")])
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def admin_services(request):
+    workspace = require_front_desk(request)
+    return Response([{"id": service.id, "name": coordinator_service_label(service)}
+                     for service in Service.objects.filter(workspace=workspace).order_by("id")])
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def admin_analytics(request):
+    from .organisational_analytics import organisational_snapshot
+
+    workspace = require_manager(request)
+    return Response(organisational_snapshot(workspace))
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_reschedule_appointment(request, appointment_id):
+    from .services import reschedule_appointment
+
+    workspace = require_front_desk(request)
+    if set(request.data) != {"slot_id"} or type(request.data.get("slot_id")) is not int:
+        raise DomainError("Выберите свободный слот для переноса.")
+    result = reschedule_appointment(workspace, appointment_id, request.data["slot_id"], request.user,
+                                    idempotency_key=request.headers.get("Idempotency-Key", ""))
+    return Response(result, status=201)
 
 
 @api_view(["GET", "POST"])
@@ -813,17 +927,24 @@ def task_complete(request, task_id):
 @permission_classes([AllowAny])
 def appointment_status(request, appointment_id):
     workspace = get_workspace(request)
-    if is_front_desk(request, workspace) and request.data.get("reason", "") != "":
+    reason = request.data.get("reason", "")
+    if not isinstance(reason, str):
+        raise DomainError("Укажите корректную организационную причину.")
+    if is_front_desk(request, workspace) and reason != "":
         raise DomainError("Свободный текст недоступен для этой роли.", status_code=403)
     target = request.data.get("status")
     if target not in {Appointment.Status.CANCELLED, Appointment.Status.MISSED}:
         raise DomainError("Можно отметить только отмену или неявку.")
+    if is_front_desk(request, workspace) and target == Appointment.Status.MISSED:
+        raise DomainError("Неявка требует подтверждённого источника события.", status_code=403)
     with transaction.atomic():
         appointment = get_object_or_404(Appointment.objects.select_for_update().select_related("step__route", "slot"), pk=appointment_id, workspace=workspace)
         if appointment.status != Appointment.Status.SCHEDULED:
             raise DomainError("Запись уже не активна.", code="appointment_inactive", status_code=409)
+        if appointment.step.route.status != Route.Status.ACTIVE or appointment.step.status == RouteStep.Status.COMPLETED:
+            raise DomainError("Этот маршрут или этап больше нельзя изменять.", status_code=409)
         appointment.status = target
-        appointment.reason = request.data.get("reason", "").strip()[:240]
+        appointment.reason = reason.strip()[:240]
         appointment.save(update_fields=["status", "reason", "updated_at"])
         appointment.slot.status = ScheduleSlot.Status.FREE
         appointment.slot.save(update_fields=["status"])

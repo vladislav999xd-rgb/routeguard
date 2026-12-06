@@ -80,7 +80,12 @@ def seed_workspace(workspace: Workspace, scenarios: list[dict] | None = None) ->
 
     for position, scenario in enumerate(selected_scenarios):
         birthday = date(workspace.demo_date.year - scenario["age"], ((position * 3) % 12) + 1, ((position * 7) % 27) + 1)
-        patient = Patient.objects.create(workspace=workspace, code=scenario["code"], full_name=scenario["name"], birth_date=birthday)
+        patient = Patient.objects.create(
+            workspace=workspace, code=scenario["code"], full_name=scenario["name"], birth_date=birthday,
+            contact_phone=f"DEMO-{position + 1:04d}", contact_allowed=True,
+            preferred_contact_method=Patient.ContactMethod.PHONE,
+            preferred_contact_time=Patient.ContactTime.ANY,
+        )
         study = Study.objects.create(workspace=workspace, patient=patient, uid=f"DEMO-{scenario['code']}-STUDY", study_type="Демонстрационное исследование", study_date=workspace.demo_date - timedelta(days=14 + position), conclusion=scenario.get("conclusion", STANDARD_CONCLUSION))
         completed_at = aware_on(workspace.demo_date - timedelta(days=1), 16) if scenario["status"] == "completed" else None
         route = Route.objects.create(workspace=workspace, patient=patient, study=study, assignee=employees.get(scenario.get("assignee")), status=scenario["status"], attention_reason=scenario["attention"], due_date=workspace.demo_date + timedelta(days=scenario["due"]), return_reason=scenario.get("return_reason", ""), completed_at=completed_at)

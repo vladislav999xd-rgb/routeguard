@@ -9,7 +9,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from .exceptions import DomainError
-from .models import ActionKey, Appointment, AuditEvent, ContactResult, Document, Patient, Route, RouteStep, ScheduleSlot, Study, Task, Workspace
+from .models import ActionKey, Appointment, AuditEvent, ContactResult, Document, Membership, Patient, Route, RouteStep, ScheduleSlot, Study, Task, Workspace
 
 
 APPROVED_DEMO_ROUTE_PLANS = {
@@ -68,6 +68,51 @@ def author_name(workspace, user) -> str:
     if getattr(user, "is_authenticated", False):
         return user.get_full_name() or user.username
     return "Гость деморежима"
+
+
+@transaction.atomic
+def update_patient_contact(workspace, patient_id, user, *, contact_phone, contact_allowed,
+                           preferred_contact_method, preferred_contact_time, communication_restriction):
+    """Store only consented contact preferences; never audit the phone number."""
+    if not getattr(user, "is_authenticated", False) or not Membership.objects.filter(
+        workspace=workspace, user=user, role__in=[Membership.Role.FRONT_DESK, Membership.Role.ADMIN],
+    ).exists():
+        raise DomainError("Нет права изменять контактные данные.", status_code=403)
+    patient = Patient.objects.select_for_update().filter(workspace=workspace, pk=patient_id).first()
+    if patient is None:
+        raise DomainError("Пациент не найден.", status_code=404)
+    if type(contact_allowed) is not bool:
+        raise DomainError("Укажите согласие на организационную связь.")
+    if preferred_contact_method not in Patient.ContactMethod.values or preferred_contact_time not in Patient.ContactTime.values:
+        raise DomainError("Выберите допустимый способ и время связи.")
+    if communication_restriction not in Patient.CommunicationRestriction.values:
+        raise DomainError("Выберите допустимое ограничение связи.")
+    if not isinstance(contact_phone, str) or len(contact_phone) > 40:
+        raise DomainError("Проверьте контактный номер.")
+    phone = contact_phone.strip()
+    if contact_allowed:
+        if preferred_contact_method == Patient.ContactMethod.NONE or communication_restriction == Patient.CommunicationRestriction.DO_NOT_CONTACT:
+            raise DomainError("Способ связи противоречит разрешению на контакт.")
+        if preferred_contact_method == Patient.ContactMethod.PHONE and communication_restriction == Patient.CommunicationRestriction.NO_CALLS:
+            raise DomainError("Телефонные звонки запрещены выбранным ограничением.")
+        if communication_restriction == Patient.CommunicationRestriction.PREFERRED_TIME_ONLY and preferred_contact_time == Patient.ContactTime.ANY:
+            raise DomainError("Укажите предпочтительное время связи.")
+        if workspace.kind == Workspace.Kind.DEMO:
+            if not re.fullmatch(r"DEMO-[0-9]{4}", phone):
+                raise DomainError("В демопространстве допустим только нерабочий синтетический номер.")
+        elif not re.fullmatch(r"\+[1-9][0-9]{6,14}", phone):
+            raise DomainError("Укажите номер в международном формате.")
+    elif phone or preferred_contact_method != Patient.ContactMethod.NONE:
+        raise DomainError("Без разрешения нельзя хранить номер или способ связи.")
+    patient.contact_phone = phone
+    patient.contact_allowed = contact_allowed
+    patient.preferred_contact_method = preferred_contact_method
+    patient.preferred_contact_time = preferred_contact_time
+    patient.communication_restriction = communication_restriction
+    patient.save(update_fields=["contact_phone", "contact_allowed", "preferred_contact_method",
+                                "preferred_contact_time", "communication_restriction"])
+    audit(workspace, None, "patient_contact_updated", "Изменены разрешённые организационные настройки связи", author_name(workspace, user))
+    return patient
 
 
 def public_demo_route_plans() -> list[dict]:
@@ -521,6 +566,65 @@ def book_slot(workspace, step_id, slot_id, user, idempotency_key=""):
 
 
 @transaction.atomic
+def reschedule_appointment(workspace, appointment_id, new_slot_id, user, idempotency_key=""):
+    """Atomically replace a local booking; keep the cancelled row as history."""
+    if not getattr(user, "is_authenticated", False) or not Membership.objects.filter(
+        workspace=workspace, user=user, role__in=[Membership.Role.FRONT_DESK, Membership.Role.ADMIN],
+    ).exists():
+        raise DomainError("Нет права переносить запись.", status_code=403)
+    if type(appointment_id) is not int or appointment_id <= 0 or type(new_slot_id) is not int or new_slot_id <= 0:
+        raise DomainError("Укажите существующую запись и новый слот.")
+    if idempotency_key:
+        previous = ActionKey.objects.filter(workspace=workspace, action="reschedule_appointment", key=idempotency_key).first()
+        if previous:
+            return previous.response
+    old_step_id = Appointment.objects.filter(workspace=workspace, pk=appointment_id).values_list("step_id", flat=True).first()
+    if old_step_id is None:
+        raise DomainError("Запись не найдена.", status_code=404)
+    step = RouteStep.objects.select_for_update().select_related("route").filter(workspace=workspace, pk=old_step_id).first()
+    old = Appointment.objects.select_for_update().select_related("slot").filter(workspace=workspace, pk=appointment_id,
+                                                                               step=step).first()
+    slot = ScheduleSlot.objects.select_for_update().filter(workspace=workspace, pk=new_slot_id).first()
+    if old is None or slot is None:
+        raise DomainError("Запись или новый слот не найдены.", status_code=404)
+    if old.status != Appointment.Status.SCHEDULED or step.status != RouteStep.Status.SCHEDULED or step.route.status != Route.Status.ACTIVE:
+        raise DomainError("Перенос доступен только для активной записи и маршрута.", status_code=409)
+    if slot.pk == old.slot_id or slot.status != ScheduleSlot.Status.FREE:
+        raise DomainError("Выберите другой свободный слот.", code="slot_unavailable", status_code=409)
+    if slot.service_id != step.service_id:
+        raise DomainError("Слот не соответствует услуге этапа.")
+    if slot.starts_at <= workspace.reference_now():
+        raise DomainError("Нельзя перенести запись на прошедшее время.")
+    _ensure_previous_required_steps_complete(workspace, step)
+    from .appointment_sync import reconcile_route_appointments
+
+    state = next((item for item in reconcile_route_appointments(workspace, step.route_id)["steps"]
+                  if item["step_id"] == step.pk), None)
+    if state is None or state["state"] != "scheduled" or state["source"] != "local":
+        raise DomainError("Перед переносом сверьте состояние существующей записи.", status_code=409)
+    earliest, latest = clinical_slot_bounds(workspace, step)
+    day = timezone.localtime(slot.starts_at).date()
+    if (earliest and day < earliest) or day > latest:
+        raise DomainError("Новый слот вне подтверждённого клинического интервала и срока этапа.",
+                          code="outside_clinical_interval")
+    old.status = Appointment.Status.CANCELLED
+    old.reason = "Организационный перенос записи"
+    old.save(update_fields=["status", "reason", "updated_at"])
+    old.slot.status = ScheduleSlot.Status.FREE
+    old.slot.save(update_fields=["status"])
+    replacement = Appointment.objects.create(workspace=workspace, step=step, slot=slot)
+    slot.status = ScheduleSlot.Status.BUSY
+    slot.save(update_fields=["status"])
+    audit(workspace, step.route, "appointment_rescheduled", "Запись перенесена в допустимый интервал", author_name(workspace, user))
+    monitor_after_write(workspace, step.route)
+    response = {"appointment_id": replacement.pk, "previous_appointment_id": old.pk}
+    if idempotency_key:
+        ActionKey.objects.create(workspace=workspace, action="reschedule_appointment", key=idempotency_key,
+                                 response=response)
+    return response
+
+
+@transaction.atomic
 def request_slot_task(workspace, step_id, user):
     """An explicit POST records the lack of suitable slots; read-only listings do not."""
     step = RouteStep.objects.select_for_update().select_related("route", "service").filter(workspace=workspace, pk=step_id).first()
@@ -612,6 +716,14 @@ def add_document(workspace, step_id, label, user, *, kind=Document.Kind.CONFIRMA
 @transaction.atomic
 def save_contact(workspace, route_id, outcome, note, callback_at, user, idempotency_key=""):
     route = Route.objects.select_for_update().get(pk=route_id, workspace=workspace)
+    if getattr(user, "is_authenticated", False) and Membership.objects.filter(
+        workspace=workspace, user=user, role=Membership.Role.FRONT_DESK,
+    ).exists():
+        patient = Patient.objects.select_for_update().get(pk=route.patient_id, workspace=workspace)
+        if not patient.contact_allowed or patient.preferred_contact_method != Patient.ContactMethod.PHONE or patient.communication_restriction in {
+            Patient.CommunicationRestriction.NO_CALLS, Patient.CommunicationRestriction.DO_NOT_CONTACT,
+        }:
+            raise DomainError("Телефонный контакт с пациентом не разрешён.", status_code=403)
     if len(idempotency_key) > 100:
         raise DomainError("Ключ идемпотентности слишком длинный.")
     action = f"save_contact:{route.id}"
@@ -635,13 +747,20 @@ def save_contact(workspace, route_id, outcome, note, callback_at, user, idempote
         raise DomainError("Время повторного звонка должно быть в будущем.")
     employee = current_employee(workspace, user) or route.assignee
     result = ContactResult.objects.create(workspace=workspace, route=route, employee=employee, outcome=outcome, note=note, callback_at=callback_dt)
-    if outcome == ContactResult.Outcome.NEEDS_DOCTOR:
-        # A structured organisational hand-off carries no diagnosis or advice.
+    review_titles = {
+        ContactResult.Outcome.NEEDS_DOCTOR: "Передать вопрос медицинскому специалисту",
+        ContactResult.Outcome.NO_SUITABLE_TIME: "Проверить варианты времени записи",
+        ContactResult.Outcome.ALREADY_BOOKED: "Сверить сообщение пациента о существующей записи",
+        ContactResult.Outcome.EXAMINED_ELSEWHERE: "Проверить подтверждение посещения в другой организации",
+        ContactResult.Outcome.RESCHEDULE_REQUESTED: "Проверить запрос на перенос посещения",
+    }
+    if outcome in review_titles:
+        # A patient's statement is not proof of a booking or completed medical step.
         Task.objects.get_or_create(
             workspace=workspace,
             route=route,
             kind=Task.Kind.REVIEW,
-            title="Передать вопрос медицинскому специалисту",
+            title=review_titles[outcome],
             status=Task.Status.OPEN,
             defaults={"assignee": None, "due_at": workspace.reference_now()},
         )

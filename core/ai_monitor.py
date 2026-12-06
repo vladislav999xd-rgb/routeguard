@@ -6,8 +6,9 @@ from django.db import transaction
 from django.utils import timezone
 
 from .models import ActionKey, Appointment, ContactResult, Route, RouteStep, ScheduleSlot, Task
-from .services import audit, clinical_slot_bounds, ensure_follow_up_task, no_slot_task_title, priority_info
+from .services import audit, clinical_slot_bounds, no_slot_task_title, priority_info
 from .exceptions import DomainError
+from .appointment_sync import reconcile_route_appointments
 
 
 REASONS = {
@@ -20,10 +21,13 @@ REASONS = {
     "callback": "Наступил срок согласованного повторного звонка",
     "no_document": "Отсутствует подтверждение выполнения этапа",
     "medical_review": "Клинический срок требует повторного медицинского согласования",
+    "appointment_review": "Данные о записи требуют организационной сверки",
+    "outside_window": "Запись за пределами подтверждённого срока",
+    "attendance_confirmation": "Посещение состоялось, выполнение назначения не подтверждено",
 }
 
 
-def _step_reason(workspace, route, step, now):
+def _step_reason(workspace, route, step, now, appointment_state=None):
     if step.status == RouteStep.Status.CANCELLED:
         return None
     if step.status == RouteStep.Status.COMPLETED:
@@ -31,10 +35,21 @@ def _step_reason(workspace, route, step, now):
     prior = route.steps.filter(workspace=workspace, required=True)
     prior = prior.filter(sequence__lt=step.sequence) if step.predecessor_sequences is None else prior.filter(sequence__in=step.predecessor_sequences)
     if prior.exclude(status=RouteStep.Status.COMPLETED).exists():
+        return "appointment_review" if appointment_state == "dependency_conflict" else None
+    if appointment_state == "scheduled":
         return None
-    appointment = step.appointments.filter(workspace=workspace).order_by("-created_at", "-id").first()
-    if appointment and appointment.status in {Appointment.Status.CANCELLED, Appointment.Status.MISSED}:
-        return appointment.status
+    if appointment_state in {"ambiguous", "unknown", "dependency_conflict"}:
+        return "appointment_review"
+    if appointment_state == "out_of_window":
+        return "outside_window"
+    if appointment_state == "attendance_unconfirmed":
+        return "attendance_confirmation"
+    if appointment_state == "medical_review":
+        return "medical_review"
+    if appointment_state in {"cancelled", "missed"}:
+        return appointment_state
+    if appointment_state == "blocked":
+        return None
     if step.due_date < now.date():
         return "overdue"
     if step.due_date <= now.date() + timedelta(days=1):
@@ -60,8 +75,14 @@ def monitor_route(workspace, route_id):
         return []
     now = workspace.reference_now()
     events = []
+    appointment_states = {}
+    if route.status == Route.Status.ACTIVE:
+        appointment_states = {
+            item["step_id"]: item["state"]
+            for item in reconcile_route_appointments(workspace, route.pk)["steps"]
+        }
     for step in route.steps.filter(workspace=workspace).order_by("sequence") if route.status == Route.Status.ACTIVE else []:
-        reason = _step_reason(workspace, route, step, now)
+        reason = _step_reason(workspace, route, step, now, appointment_states.get(step.pk))
         if not reason:
             continue
         latest = step.appointments.filter(workspace=workspace).order_by("-created_at", "-id").first()
@@ -94,14 +115,23 @@ def monitor_route(workspace, route_id):
         if not created and not marker.response.get("resolved"):
             continue
         if reason in {"cancelled", "missed", "no_booking", "no_slot"}:
-            slot_title = no_slot_task_title(step) if reason == "no_slot" else None
+            title = no_slot_task_title(step) if reason == "no_slot" else f"{REASONS[reason]} (этап {step.pk})"[:240]
             task = route.tasks.filter(workspace=workspace, kind=Task.Kind.FOLLOW_UP,
-                status=Task.Status.OPEN, **({"title": slot_title} if slot_title else {})).first()
+                status=Task.Status.OPEN, title=title).first()
             if task is None and reason in {"cancelled", "missed"}:
-                task = ensure_follow_up_task(workspace, route, reason)
-            elif task is None:
+                # Adopt the legacy route-level task, once, then bind it to a step.
+                legacy_prefix = ("Подобрать новую запись после отмены для " if reason == "cancelled"
+                                 else "Связаться после неявки и подобрать запись для ")
+                legacy = route.tasks.select_for_update().filter(workspace=workspace, kind=Task.Kind.FOLLOW_UP,
+                    status=Task.Status.OPEN, title__startswith=legacy_prefix).exclude(pk__in=active_task_ids).first()
+                if legacy is not None:
+                    # Preserve the title already shown in the route and audit history.
+                    # The action marker binds this existing task to the exact step.
+                    task = legacy
+            if task is None:
                 task = Task.objects.create(workspace=workspace, route=route, kind=Task.Kind.FOLLOW_UP,
-                    title=slot_title or f"{REASONS[reason]}: {step.title}"[:240], assignee=route.assignee, due_at=now)
+                    title=title, assignee=route.assignee, due_at=now)
+            active_task_ids.add(task.pk)
         else:
             kind = Task.Kind.CALLBACK if reason == "callback" else Task.Kind.REVIEW
             title = f"{REASONS[reason]}: {step.title}" if step else REASONS[reason]

@@ -37,6 +37,7 @@ class Membership(models.Model):
         ADMIN = "admin", "Администратор"
         COORDINATOR = "coordinator", "Координатор"
         FRONT_DESK = "front_desk", "Администратор-координатор"
+        MANAGER = "manager", "Руководитель"
 
     workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="memberships")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="routeguard_memberships")
@@ -62,11 +63,33 @@ class Employee(models.Model):
 
 
 class Patient(models.Model):
+    class ContactMethod(models.TextChoices):
+        NONE = "none", "Не указан"
+        PHONE = "phone", "Телефон"
+        SMS = "sms", "Сообщение"
+
+    class ContactTime(models.TextChoices):
+        ANY = "any", "Любое время"
+        MORNING = "morning", "Утро"
+        AFTERNOON = "afternoon", "День"
+        EVENING = "evening", "Вечер"
+
+    class CommunicationRestriction(models.TextChoices):
+        NONE = "none", "Нет ограничений"
+        NO_CALLS = "no_calls", "Не звонить"
+        PREFERRED_TIME_ONLY = "preferred_time_only", "Только в предпочтительное время"
+        DO_NOT_CONTACT = "do_not_contact", "Не связываться"
+
     workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="patients")
     code = models.CharField(max_length=24)
     full_name = models.CharField(max_length=180)
     normalized_name = models.CharField(max_length=180, editable=False)
     birth_date = models.DateField()
+    contact_phone = models.CharField(max_length=40, blank=True)
+    contact_allowed = models.BooleanField(default=False)
+    preferred_contact_method = models.CharField(max_length=12, choices=ContactMethod.choices, default=ContactMethod.NONE)
+    preferred_contact_time = models.CharField(max_length=12, choices=ContactTime.choices, default=ContactTime.ANY)
+    communication_restriction = models.CharField(max_length=24, choices=CommunicationRestriction.choices, default=CommunicationRestriction.NONE)
 
     class Meta:
         ordering = ["code"]
@@ -220,6 +243,45 @@ class Appointment(models.Model):
         ]
 
 
+class AppointmentFeedEvent(models.Model):
+    """Synthetic exchange fixture; no real MIS connector or patient document payload."""
+
+    class Source(models.TextChoices):
+        SYNTHETIC = "synthetic", "Синтетический источник"
+
+    class State(models.TextChoices):
+        SCHEDULED = "scheduled", "Запланировано"
+        RESCHEDULED = "rescheduled", "Перенесено"
+        CANCELLED = "cancelled", "Отменено"
+        MISSED = "missed", "Неявка подтверждена источником"
+        ATTENDED = "attended", "Посещение состоялось"
+        UNKNOWN = "unknown", "Состояние неизвестно"
+
+    class BookingActor(models.TextChoices):
+        DOCTOR = "doctor", "Врач"
+        PATIENT = "patient", "Пациент"
+        FRONT_DESK = "front_desk", "Администратор"
+        UNKNOWN = "unknown", "Неизвестно"
+
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="appointment_feed_events")
+    source = models.CharField(max_length=16, choices=Source.choices, default=Source.SYNTHETIC)
+    event_uid = models.CharField(max_length=100)
+    appointment_uid = models.CharField(max_length=100)
+    patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="appointment_feed_events")
+    step = models.ForeignKey(RouteStep, null=True, blank=True, on_delete=models.PROTECT, related_name="appointment_feed_events")
+    assignment_uid = models.CharField(max_length=100, blank=True)
+    service = models.ForeignKey(Service, on_delete=models.PROTECT, related_name="appointment_feed_events")
+    starts_at = models.DateTimeField(null=True, blank=True)
+    state = models.CharField(max_length=16, choices=State.choices)
+    booking_actor = models.CharField(max_length=16, choices=BookingActor.choices, default=BookingActor.UNKNOWN)
+    observed_at = models.DateTimeField()
+    received_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["workspace", "source", "event_uid"], name="uq_appointment_feed_event_uid")]
+        indexes = [models.Index(fields=["workspace", "source", "appointment_uid", "observed_at"], name="idx_appointment_feed_latest")]
+
+
 class Task(models.Model):
     class Status(models.TextChoices):
         OPEN = "open", "Открыта"
@@ -254,6 +316,11 @@ class ContactResult(models.Model):
         DECLINED = "declined", "Отказ от разговора"
         REFUSED_VISIT = "refused_visit", "Отказ от посещения"
         NEEDS_DOCTOR = "needs_doctor", "Требуется медицинский специалист"
+        NO_SUITABLE_TIME = "no_suitable_time", "Не удалось подобрать время"
+        ALREADY_BOOKED = "already_booked", "Уже записан"
+        EXAMINED_ELSEWHERE = "examined_elsewhere", "Обследован в другой организации"
+        RESCHEDULE_REQUESTED = "reschedule_requested", "Просит перенести посещение"
+        OTHER_ORGANISATIONAL = "other_organisational", "Другой организационный ответ"
 
     workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="contacts")
     route = models.ForeignKey(Route, on_delete=models.CASCADE, related_name="contacts")

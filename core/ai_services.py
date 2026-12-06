@@ -16,7 +16,7 @@ from .call_assistant import build_call_assistant
 from .exceptions import DomainError
 from .llm_client import LLMClient, LLMConfig, LLMError
 from dataclasses import replace
-from .models import AIBudget, AIGeneration, AIWorkspaceSettings, Membership, Route, RouteStep, Service, Study, Workspace
+from .models import AIBudget, AIGeneration, AIWorkspaceSettings, Membership, Patient, Route, RouteStep, Service, Study, Workspace
 from .services import audit
 
 
@@ -145,7 +145,7 @@ def clinical_routing_clearance(workspace, study, assignment):
     return False
 
 
-def synthetic_source(study):
+def synthetic_source(study, *, allow_persistent=False):
     from .demo import SCENARIOS, STANDARD_CONCLUSION
     expected = {f"DEMO-{s['code']}-STUDY": s.get("conclusion", STANDARD_CONCLUSION) for s in SCENARIOS}
     expected[f"AI-DEMO-{study.patient_id}"] = synthetic_conclusion()
@@ -159,7 +159,7 @@ def synthetic_source(study):
             if study.uid == f"AI-LAB-{case['id']}-{study.patient_id}" and study.study_date.isoformat() == case.get("reference_date", "2026-12-04"):
                 expected[study.uid] = case["source"]
                 break
-    if study.workspace.kind != Workspace.Kind.DEMO or expected.get(study.uid) != study.conclusion:
+    if (study.workspace.kind != Workspace.Kind.DEMO and not allow_persistent) or expected.get(study.uid) != study.conclusion:
         raise DomainError("Разрешены только неизменённые встроенные синтетические заключения.", status_code=403)
 
 
@@ -489,4 +489,200 @@ def reconcile_generation(workspace, user, generation_id, *, input_tokens, output
         row.status, row.error_code = "rejected", "reconciled_interrupted_request"
     row.save()
     audit(workspace, row.route, "ai_budget_reconciled", "Резерв ИИ сверен с биллингом провайдера", user.username)
+    return row
+
+
+def authorize_communication(workspace, user, route):
+    """The front desk may draft only from an unchanged built-in synthetic source."""
+    # A copied conclusion does not prove that the linked patient and event stream
+    # are synthetic. Fail closed for persistent spaces until provenance covers all
+    # organisational facts in the provider context.
+    if not user.is_authenticated or not user.is_active or workspace.kind != Workspace.Kind.DEMO:
+        raise DomainError("Организационный ИИ доступен только для проверенных синтетических источников.", status_code=403)
+    if not Membership.objects.filter(workspace=workspace, user=user, role=Membership.Role.FRONT_DESK).exists():
+        raise DomainError("Требуется роль администратора рабочего пространства.", status_code=403)
+    if workspace.expires_at and workspace.expires_at <= timezone.now():
+        raise DomainError("Срок демонстрационного пространства истёк.", code="workspace_expired", status_code=403)
+    if route.workspace_id != workspace.pk or route.study.workspace_id != workspace.pk:
+        raise DomainError("Маршрут не найден.", status_code=404)
+    synthetic_source(route.study)
+    patient = route.patient
+    if (not patient.contact_allowed or patient.preferred_contact_method != Patient.ContactMethod.PHONE
+            or patient.communication_restriction in {Patient.CommunicationRestriction.NO_CALLS,
+                Patient.CommunicationRestriction.DO_NOT_CONTACT}):
+        raise DomainError("Звонок не разрешён для этого контакта.", code="contact_not_allowed", status_code=403)
+
+
+def communication_context_hash(route, response_code=""):
+    from .communication_ai import communication_context_hash as digest
+    return digest(route, response_code)
+
+
+def communication_script_payload(row, route):
+    """A strictly allowlisted DTO; the saved result may never add patient fields."""
+    from .communication_ai import communication_template
+    if row.workspace_id != route.workspace_id or row.route_id != route.pk or row.kind != "communication_script":
+        raise DomainError("Сценарий не найден.", status_code=404)
+    response_code = row.result.get("response_code", "")
+    current_hash = communication_context_hash(route, response_code)
+    script = {key: row.result.get(key) for key in ("scenario", "goal", "opening", "questions", "offer", "closing")}
+    if not all(script.values()):
+        script = communication_template(response_code)
+    return {
+        "id": row.pk, "status": row.status,
+        "source": row.result.get("source", "template"),
+        "response_code": response_code,
+        "review_required": row.reviewed_at is None,
+        "approval_status": "approved" if row.reviewed_at else "pending",
+        "context_hash": row.source_hash,
+        "stale": row.source_hash != current_hash,
+        **script,
+        "full_text": "\n\n".join((script["opening"], *script["questions"], script["offer"], script["closing"])),
+        "model": row.model,
+        "returned_model": row.returned_model,
+        "input_tokens": row.input_tokens,
+        "output_tokens": row.output_tokens,
+        "additional_tokens": row.additional_tokens,
+        "duration_ms": row.duration_ms,
+        "estimated_cost": str(row.estimated_cost),
+        "error_code": row.error_code,
+    }
+
+
+def generate_communication_script(workspace, user, route_id, *, response_code="", request_key=""):
+    """One explicit, budgeted call. Never retries or sends free text/identifiers."""
+    from .communication_ai import (COMMUNICATION_SYSTEM_PROMPT, RESPONSE_CODES,
+                                   build_communication_context, communication_template,
+                                   validate_communication_draft)
+    from .ai_assistant import ScriptValidationError
+    route = Route.objects.filter(pk=route_id, workspace=workspace).select_related("study").first()
+    if route is None:
+        raise DomainError("Маршрут не найден.", status_code=404)
+    authorize_communication(workspace, user, route)
+    if not isinstance(response_code, str) or response_code not in RESPONSE_CODES:
+        raise DomainError("Выберите организационный ответ из списка.")
+    context = build_communication_context(route, response_code)
+    source_hash = communication_context_hash(route, response_code)
+    control = AIWorkspaceSettings.objects.filter(workspace=workspace).first()
+    if control and not control.enabled:
+        raise DomainError("ИИ выключен администратором демонстрации.", code="ai_disabled")
+    if not settings.AI_ENABLED:
+        raise DomainError("Внешний ИИ выключен. Доступен шаблонный помощник.", code="ai_disabled")
+    model = (control.script_model if control else "") or settings.AI_SCRIPT_MODEL
+    allowed = set(settings.AI_ALLOWED_MODELS) | {settings.AI_MODEL, settings.AI_SCRIPT_MODEL}
+    if model not in allowed:
+        raise DomainError("Выбранная модель больше не разрешена сервером.", code="model_not_allowed")
+    config = replace(LLMConfig.from_settings(), model=model, retries=0,
+                     fallback_enabled=False, fallback_model="")
+    raw = json.dumps(context, ensure_ascii=False, sort_keys=True)
+    if len(raw) + len(COMMUNICATION_SYSTEM_PROMPT) > settings.AI_MAX_INPUT_CHARS:
+        raise DomainError("Входной текст превышает лимит.")
+    reserve = len(raw.encode()) + len(COMMUNICATION_SYSTEM_PROMPT.encode()) + 3000 + config.max_output_tokens + max(
+        0, int(getattr(settings, "AI_ADDITIONAL_TOKEN_RESERVE", config.max_output_tokens)))
+    base_fingerprint = hashlib.sha256((str(route.pk) + "communication_script" + source_hash + model + "v1").encode()).hexdigest()
+    if request_key:
+        if not isinstance(request_key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,100}", request_key):
+            raise DomainError("Некорректный ключ повторного действия.")
+        fingerprint = hashlib.sha256((base_fingerprint + ":retry:" + request_key).encode()).hexdigest()
+    else:
+        fingerprint = base_fingerprint
+    with transaction.atomic():
+        project_budget, daily_budget = _locked_budgets()
+        previous = AIGeneration.objects.filter(workspace=workspace, kind="communication_script", fingerprint=fingerprint).first()
+        if previous:
+            return previous
+        if request_key and not AIGeneration.objects.filter(workspace=workspace, kind="communication_script",
+                source_hash=source_hash, status="rejected").exists():
+            raise DomainError("Повторный запрос разрешён только после ошибки того же состояния.")
+        all_generations = AIGeneration.objects.filter(workspace=workspace)
+        if all_generations.count() >= min(settings.AI_WORKSPACE_REQUEST_LIMIT,
+                control.request_limit if control else settings.AI_WORKSPACE_REQUEST_LIMIT):
+            raise DomainError("Лимит запросов исчерпан.", status_code=429)
+        if AIGeneration.objects.filter(user=user).count() >= settings.AI_USER_REQUEST_LIMIT:
+            raise DomainError("Лимит запросов исчерпан.", status_code=429)
+        daily = AIGeneration.objects.filter(created_at__date=timezone.localdate())
+        if daily.filter(workspace=workspace).count() >= getattr(settings, "AI_DAILY_WORKSPACE_REQUEST_LIMIT", settings.AI_WORKSPACE_REQUEST_LIMIT) or daily.filter(user=user).count() >= getattr(settings, "AI_DAILY_USER_REQUEST_LIMIT", settings.AI_USER_REQUEST_LIMIT):
+            raise DomainError("Дневной лимит запросов исчерпан.", status_code=429)
+        if project_budget.used_tokens + project_budget.reserved_tokens + reserve > settings.AI_PROJECT_TOKEN_BUDGET or daily_budget.used_tokens + daily_budget.reserved_tokens + reserve > getattr(settings, "AI_DAILY_TOKEN_BUDGET", settings.AI_PROJECT_TOKEN_BUDGET):
+            raise DomainError("Бюджет ИИ исчерпан.", status_code=429)
+        for counter in (project_budget, daily_budget):
+            counter.reserved_tokens += reserve
+            counter.save(update_fields=["reserved_tokens"])
+        row = AIGeneration.objects.create(workspace=workspace, user=user, route=route,
+            kind="communication_script", fingerprint=fingerprint, source_hash=source_hash,
+            prompt_version="v1", reserved_tokens=reserve, model=model,
+            result={"response_code": response_code, "context_hash": source_hash,
+                    "source": "template", "review_required": True, **communication_template(response_code)})
+    started = time.monotonic()
+    provider_result = None
+    try:
+        provider_result = LLMClient(config).generate_json(
+            COMMUNICATION_SYSTEM_PROMPT, context, model=model, max_attempts=1)
+        row.input_tokens, row.output_tokens = provider_result.prompt_tokens, provider_result.completion_tokens
+        row.additional_tokens = getattr(provider_result, "additional_tokens", 0)
+        row.usage_details = getattr(provider_result, "usage_details", {})
+        if getattr(provider_result, "diagnostic", None):
+            row.usage_details = {**row.usage_details, "provider_diagnostic": provider_result.diagnostic}
+        row.model = provider_result.model
+        row.returned_model = getattr(provider_result, "returned_model", "") or ""
+        from .ai_extraction import normalize_response_structure
+        draft = validate_communication_draft(
+            normalize_response_structure(provider_result.payload, kind="script"), context)
+        row.result = {**draft, "source": "provider_draft", "response_code": response_code,
+                      "context_hash": source_hash, "review_required": True}
+        row.status = "validated"
+    except LLMError as error:
+        row.status, row.error_code = "rejected", error.code
+        if error.diagnostic:
+            row.usage_details = {"provider_diagnostic": error.diagnostic}
+            row.returned_model = error.diagnostic.get("returned_model") or ""
+    except ScriptValidationError:
+        row.status, row.error_code = "rejected", "invalid_communication_script"
+    except Exception:
+        row.status, row.error_code = "rejected", "provider_or_validation_error"
+    row.duration_ms = int((time.monotonic() - started) * 1000)
+    row.estimated_cost = usage_cost(row.input_tokens, row.output_tokens, row.additional_tokens)
+    with transaction.atomic():
+        project_budget, daily_budget = _locked_budgets(timezone.localtime(row.created_at).date())
+        known_usage = row.input_tokens + row.output_tokens + row.additional_tokens
+        certain = provider_result is not None and getattr(provider_result, "attempts", 0) == 1
+        for counter in (project_budget, daily_budget):
+            if certain:
+                counter.reserved_tokens -= reserve
+            counter.used_tokens += known_usage
+            counter.save(update_fields=["reserved_tokens", "used_tokens"])
+        row.reservation_status = "settled" if certain else "held"
+        row.save()
+    return row
+
+
+@transaction.atomic
+def approve_communication_script(workspace, user, generation_id, *, expected_hash, confirmed=False):
+    from .communication_ai import RESPONSE_CODES, build_communication_context, validate_communication_draft
+    from .ai_assistant import ScriptValidationError
+    row = AIGeneration.objects.select_for_update().filter(
+        pk=generation_id, workspace=workspace, kind="communication_script").select_related("route__study").first()
+    if row is None or row.route is None:
+        raise DomainError("Сценарий не найден.", status_code=404)
+    authorize_communication(workspace, user, row.route)
+    if confirmed is not True or not isinstance(expected_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_hash):
+        raise DomainError("Подтвердите проверку сценария и текущего состояния маршрута.")
+    response_code = row.result.get("response_code", "")
+    if response_code not in RESPONSE_CODES or row.source_hash != expected_hash or row.source_hash != communication_context_hash(row.route, response_code):
+        raise DomainError("Состояние маршрута изменилось. Сформируйте новый сценарий.", status_code=409)
+    if row.status == "validated":
+        try:
+            context = build_communication_context(row.route, response_code)
+            validate_communication_draft({key: row.result.get(key) for key in
+                ("scenario", "goal", "opening", "questions", "offer", "closing")}, context)
+        except ScriptValidationError as exc:
+            raise DomainError("Сценарий не прошёл проверку безопасности.") from exc
+    elif row.status != "rejected" or row.result.get("source") != "template":
+        raise DomainError("Этот сценарий нельзя подтвердить.")
+    if row.reviewed_at is None:
+        row.reviewed_by, row.reviewed_at = user, timezone.now()
+        row.result = {**row.result, "review_required": False, "approval_status": "approved"}
+        row.save(update_fields=["reviewed_by", "reviewed_at", "result"])
+        audit(workspace, row.route, "communication_script_approved",
+              "Организационный сценарий звонка проверен сотрудником", user.username)
     return row
