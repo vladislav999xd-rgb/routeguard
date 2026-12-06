@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react'
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronRight, ClipboardList, Clock3, Home, LogOut, Menu, Phone, Plus, Route as RouteIcon, Search, UserRound, Users, X } from 'lucide-react'
 import { api, formatDate, post, Session } from '../api'
@@ -24,7 +24,7 @@ type Event = { id: number; event_type: string; message: string; occurred_at: str
 type SafeCall = { full_text: string; opening: string; questions: string[]; offer: string; closing: string; source?: string }
 type RouteDetail = RouteSummary & { steps: Step[]; tasks: Task[]; contacts: Contact[]; events: Event[]; call_assistant: SafeCall | null; contact?: ContactPreference | null; appointment_reconciliation?: Reconciliation[] }
 type PatientDetail = PatientSummary & { routes: RouteSummary[]; contact?: ContactPreference | null }
-type Dashboard = { summary: { patients: number; total?: number; completed?: number; active?: number; active_routes?: number; attention: number; tasks_due: number; calls_today?: number; priority_counts?: Record<string, number> }; priority_routes: RouteSummary[] }
+type Dashboard = { summary: { patients: number; total?: number; completed?: number; active?: number; active_routes?: number; attention: number; tasks_due: number; calls_today?: number; priority_counts?: Record<string, number> }; priority_filter: string; priority_routes: RouteSummary[] }
 
 function useAdmin<T>(path: string | null) {
   const [data, setData] = useState<T | null>(null)
@@ -95,12 +95,13 @@ export default function AdminApp({ session, onLogout }: { session: Session; onLo
 }
 
 function Workday({ session }: { session: Session }) {
-  const { data, error, loading, reload } = useAdmin<Dashboard>('/dashboard/')
   const [filter, setFilter] = useState<'all' | 'high' | 'medium' | 'low'>('all')
+  const { data, error, loading, reload } = useAdmin<Dashboard>(`/dashboard/?priority=${filter}`)
   const navigate = useNavigate()
-  const rows = useMemo(() => (data?.priority_routes || []).filter((row) => filter === 'all' || row.priority.level === filter), [data, filter])
+  const current = data?.priority_filter === filter ? data : null
+  const rows = current?.priority_routes || []
   const counts = data?.summary.priority_counts || { high: 0, medium: 0, low: 0 }
-  return <><div className="admin-heading"><h1>Добрый день, {firstName(session)}!</h1><p>Основные задачи на сегодня</p></div><DataState loading={loading} error={error} retry={reload}><div className="admin-workday-grid"><div><div className="admin-priority-grid">{([['high','Требуют внимания'],['medium','Скоро срок'],['low','По плану']] as const).map(([key,label]) => <button key={key} className={`admin-priority-card ${key} ${filter === key ? 'selected' : ''}`} onClick={() => setFilter(filter === key ? 'all' : key)} aria-pressed={filter === key}><b>{counts[key]}</b><span>{label}</span><ChevronRight size={18}/></button>)}</div><section className="admin-panel"><div className="admin-panel-head"><h2>Актуальные задачи</h2><NavLink to="/app/tasks">Смотреть все задачи <ArrowRight size={17}/></NavLink></div>{rows.length ? <div className="admin-queue">{rows.map((row) => <div className={`admin-queue-row ${row.priority.level}`} key={row.id}><b>{row.patient_code}</b><div><strong>{row.attention_label || row.status_label}</strong><small>{row.next_step?.title || 'Открыть маршрут'}</small></div><span className="admin-due">{row.due_date ? formatDate(row.due_date) : 'Срок уточняется'}</span><button onClick={() => navigate(routeUrl(row))}>{row.attention_reason === 'missed' || row.attention_reason === 'cancelled' ? 'Связаться' : 'Открыть'}</button></div>)}</div> : <Empty>В этой группе нет маршрутов.</Empty>}</section></div><div className="admin-workday-side"><section className="admin-panel"><h2><Phone size={20}/> Ближайшие звонки</h2><CallsPreview/></section><section className="admin-panel"><h2>Быстрые действия</h2><button onClick={() => navigate('/app/patients')}>Записать пациента</button><button onClick={() => navigate('/app/tasks')}>Совершить звонок</button><NavLink to="/app/patients/new">Зарегистрировать пациента</NavLink></section></div></div></DataState></>
+  return <><div className="admin-heading"><h1>Добрый день, {firstName(session)}!</h1><p>Основные задачи на сегодня</p></div><DataState loading={loading || (!current && !error)} error={error} retry={reload}><div className="admin-workday-grid"><div><div className="admin-priority-grid">{([['high','Требуют внимания'],['medium','Скоро срок'],['low','По плану']] as const).map(([key,label]) => <button key={key} className={`admin-priority-card ${key} ${filter === key ? 'selected' : ''}`} onClick={() => setFilter(filter === key ? 'all' : key)} aria-pressed={filter === key}><b>{counts[key]}</b><span>{label}</span><ChevronRight size={18}/></button>)}</div><section className="admin-panel"><div className="admin-panel-head"><h2>Актуальные задачи</h2><NavLink to="/app/tasks">Смотреть все задачи <ArrowRight size={17}/></NavLink></div>{rows.length ? <div className="admin-queue">{rows.map((row) => <div className={`admin-queue-row ${row.priority.level}`} key={row.id}><b>{row.patient_code}</b><div><strong>{row.attention_label || row.status_label}</strong><small>{row.next_step?.title || 'Открыть маршрут'}</small></div><span className="admin-due">{row.due_date ? formatDate(row.due_date) : 'Срок уточняется'}</span><button onClick={() => navigate(routeUrl(row))}>{row.attention_reason === 'missed' || row.attention_reason === 'cancelled' ? 'Связаться' : 'Открыть'}</button></div>)}</div> : <Empty>В этой группе нет маршрутов.</Empty>}</section></div><div className="admin-workday-side"><section className="admin-panel"><h2><Phone size={20}/> Ближайшие звонки</h2><CallsPreview/></section><section className="admin-panel"><h2>Быстрые действия</h2><button onClick={() => navigate('/app/patients')}>Записать пациента</button><button onClick={() => navigate('/app/tasks')}>Совершить звонок</button><NavLink to="/app/patients/new">Зарегистрировать пациента</NavLink></section></div></div></DataState></>
 }
 
 function CallsPreview() {

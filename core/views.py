@@ -165,23 +165,33 @@ def patient_queryset(workspace):
 @permission_classes([AllowAny])
 def admin_dashboard(request):
     workspace = require_front_desk(request)
+    priority_filter = request.query_params.get("priority", "all")
+    if priority_filter not in {"all", "high", "medium", "low"}:
+        raise DomainError("Неизвестная группа приоритета.")
     today = workspace.demo_date if workspace.kind == Workspace.Kind.DEMO else timezone.localdate()
     routes = list(route_queryset(workspace))
     active = [row for row in routes if row.status in {Route.Status.DRAFT, Route.Status.ACTIVE}]
-    queue = sorted(active, key=lambda row: (-priority_info(row)["score"], row.due_date, row.id))[:8]
+    priority_groups = {"critical": "high", "high": "high", "medium": "medium", "normal": "low"}
+    ranked = [(row, priority_info(row)) for row in active]
+    priority_counts = {group: 0 for group in ("high", "medium", "low")}
+    for _, priority in ranked:
+        group = priority_groups.get(priority["level"])
+        if group:
+            priority_counts[group] += 1
+    queue = [row for row, priority in sorted(
+        ranked, key=lambda item: (-item[1]["score"], item[0].due_date, item[0].id),
+    ) if priority_filter == "all" or priority_groups.get(priority["level"]) == priority_filter][:8]
     tasks = Task.objects.filter(workspace=workspace)
     due = tasks.filter(status=Task.Status.OPEN, due_at__date__lte=today).count()
     calls = tasks.filter(status=Task.Status.OPEN, kind=Task.Kind.CALLBACK, due_at__date=today).count()
     completed = sum(row.status == Route.Status.COMPLETED for row in routes)
     missed = Appointment.objects.filter(workspace=workspace, status=Appointment.Status.MISSED).count()
-    patients = list(patient_queryset(workspace))
-    priorities = [patient_operational_info(row)["priority"]["category"] for row in patients]
-    priority_counts = {kind: priorities.count(kind) for kind in ("high", "medium", "low")}
-    return Response({"summary": {"patients": len(patients),
+    return Response({"summary": {"patients": Patient.objects.filter(workspace=workspace).count(),
                                  "total": len(routes), "active": len(active), "completed": completed,
-                                 "attention": sum(bool(row.attention_reason) for row in active),
+                                 "attention": priority_counts["high"],
                                  "tasks_due": due, "calls_today": calls,
                                  "priority_counts": priority_counts},
+                     "priority_filter": priority_filter,
                      "priority_routes": [coordinator_route(row) for row in queue],
                      "analytics": {"as_of": today.isoformat(), "active_routes": len(active),
                                    "completed_routes": completed, "missed_appointments": missed,

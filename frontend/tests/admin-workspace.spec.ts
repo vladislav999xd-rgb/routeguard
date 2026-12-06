@@ -86,7 +86,7 @@ test.describe('front desk workspace 2.1', () => {
     const allCount = await page.locator('.admin-queue-row').count()
     await cards.first().click()
     await expect(cards.first()).toHaveAttribute('aria-pressed', 'true')
-    expect(await page.locator('.admin-queue-row:not(.high)').count()).toBe(0)
+    expect(await page.locator('.admin-queue-row:not(.high):not(.critical)').count()).toBe(0)
     await cards.first().click()
     await expect(cards.first()).toHaveAttribute('aria-pressed', 'false')
     await expect(page.locator('.admin-queue-row')).toHaveCount(allCount)

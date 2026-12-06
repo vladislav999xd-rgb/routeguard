@@ -1,12 +1,16 @@
 """Server side coordinator access checks with synthetic clinical sentinels."""
 
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from core.clinical_models import MedicalReviewer
 from core.demo import create_demo_workspace
-from core.models import AuditEvent, Comment, ContactResult, Document, Membership, Route, Task, Workspace
+from core.models import AuditEvent, Comment, ContactResult, Document, Membership, Route, Study, Task, Workspace
+from core.services import priority_info
 
 
 SENTINEL = "SYNTHETIC_CLINICAL_SECRET_2_1"
@@ -118,6 +122,54 @@ class FrontDeskAccessTests(TestCase):
         self.assertTrue(all(row["kind"] == "callback" for row in tasks.data["results"]))
         self.assertEqual(client.get("/api/admin/patients/?priority=bogus").status_code, 400)
         self.assertEqual(client.get("/api/admin/schedule/?date=not-a-date").status_code, 400)
+
+    def test_workday_groups_count_routes_and_fetch_first_eight_per_group(self):
+        patient = self.route.patient
+        today = self.workspace.demo_date
+
+        def extra_route(index, due_date, status=Route.Status.ACTIVE):
+            study = Study.objects.create(workspace=self.workspace, patient=patient,
+                                         uid=f"workday-priority-{index}", study_type="Синтетическое обследование",
+                                         study_date=today, conclusion="Синтетические данные")
+            return Route.objects.create(workspace=self.workspace, patient=patient, study=study,
+                                        status=status, due_date=due_date)
+
+        urgent = [extra_route(index, today - timedelta(days=1)) for index in range(10)]
+        extra_route(10, today + timedelta(days=1))
+        extra_route(11, today + timedelta(days=30))
+        extra_route(12, today - timedelta(days=1), status=Route.Status.COMPLETED)
+
+        client = self.client_for()
+        all_rows = client.get("/api/admin/dashboard/")
+        self.assertEqual(all_rows.status_code, 200)
+        self.assertEqual(all_rows.data["priority_filter"], "all")
+        self.assertEqual(len(all_rows.data["priority_routes"]), 8)
+        self.assertGreater(all_rows.data["summary"]["priority_counts"]["high"],
+                           all_rows.data["summary"]["patients"])
+
+        groups = {"critical": "high", "high": "high", "medium": "medium", "normal": "low"}
+        expected = {key: 0 for key in ("high", "medium", "low")}
+        for route in Route.objects.filter(workspace=self.workspace, status__in=[Route.Status.DRAFT, Route.Status.ACTIVE]):
+            expected[groups[priority_info(route)["level"]]] += 1
+        self.assertEqual(all_rows.data["summary"]["priority_counts"], expected)
+        self.assertEqual(all_rows.data["summary"]["attention"], expected["high"])
+
+        for group, levels in (("high", {"critical", "high"}), ("medium", {"medium"}), ("low", {"normal"})):
+            response = client.get(f"/api/admin/dashboard/?priority={group}")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["priority_filter"], group)
+            rows = response.data["priority_routes"]
+            self.assertEqual(len(rows), min(expected[group], 8))
+            self.assertTrue(all(row["priority"]["level"] in levels for row in rows))
+            self.assertEqual(len({row["id"] for row in rows}), len(rows))
+            self.assertTrue(all(client.get(f"/api/admin/routes/{row['id']}/").status_code == 200 for row in rows))
+        self.assertEqual(client.get("/api/admin/dashboard/?priority=bogus").status_code, 400)
+
+        Route.objects.filter(pk=urgent[0].pk).update(status=Route.Status.COMPLETED,
+                                                       completed_at=timezone.now())
+        updated = client.get("/api/admin/dashboard/?priority=high")
+        self.assertEqual(updated.data["summary"]["priority_counts"]["high"], expected["high"] - 1)
+        self.assertNotIn(urgent[0].pk, [row["id"] for row in updated.data["priority_routes"]])
 
     def test_allowed_contact_outcome_is_recorded_without_note(self):
         response = self.client_for().post(f"/api/routes/{self.route.pk}/contact/",
