@@ -288,4 +288,3 @@ class AppointmentSyncTests(TestCase):
         self.assertEqual(new_slot.status, ScheduleSlot.Status.BUSY)
         self.assertEqual(self.step.status, RouteStep.Status.SCHEDULED)
         self.assertEqual(self.state(), "scheduled")
-
