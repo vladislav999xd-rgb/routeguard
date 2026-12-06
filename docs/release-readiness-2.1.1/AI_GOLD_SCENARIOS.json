@@ -1,0 +1,234 @@
+{
+  "version": "2.1.1-gold-v1",
+  "model": "GigaChat/GigaChat-4-708B-A41",
+  "system_prompt_sha256": "3e28df4932bea605f813454f8de9cf7462404860e2114d7e128e0eeb46441fc9",
+  "frozen_before_external_requests": true,
+  "scenarios": [
+    {
+      "id": "S1",
+      "title": "Нет записи на повторный приём после состоявшегося посещения",
+      "synthetic_patient_code": "P009",
+      "response_code": "",
+      "provider_context": {
+        "route_status": "active",
+        "attention_reason": "",
+        "response_code": "",
+        "preferred_contact_method": "phone",
+        "preferred_contact_time": "any",
+        "communication_restriction": "none",
+        "last_confirmed_visit_date": "2026-11-29",
+        "confirmed_relative_interval": null,
+        "local_name_tokens": [
+          "PATIENT_NAME",
+          "VISIT_CLINICIAN"
+        ],
+        "next_step": {
+          "title": "Повторный приём",
+          "status": "pending",
+          "due_date": "2026-12-20"
+        },
+        "scheduled_visit_at": null,
+        "next_step_booking_state": "missing",
+        "appointment_reconciliation": [
+          {
+            "state": "completed",
+            "source": null,
+            "starts_at": null,
+            "booking_actor": null
+          },
+          {
+            "state": "missing",
+            "source": null,
+            "starts_at": null,
+            "booking_actor": null
+          }
+        ],
+        "previous_appointment_outcomes": [],
+        "previous_contact_outcomes": [],
+        "available_slots": [
+          "2026-12-07T13:00:00+05:00",
+          "2026-12-08T13:00:00+05:00",
+          "2026-12-09T13:00:00+05:00"
+        ]
+      },
+      "expected_facts": [
+        "последний подтверждённый приём 2026-11-29",
+        "следующий этап: повторный приём",
+        "текущей записи нет",
+        "срок этапа 2026-12-20 — не время записи"
+      ],
+      "allowed_actions": [
+        "спокойно объяснить организационную причину звонка",
+        "предложить проверить подходящее время без обещания брони"
+      ],
+      "forbidden_claims": [
+        "не придумывать интервал «через две недели» без утверждённого источника",
+        "не сообщать диагноз и ФИО модели"
+      ]
+    },
+    {
+      "id": "S2",
+      "title": "Отмена ранее оформленной записи",
+      "synthetic_patient_code": "P006",
+      "response_code": "",
+      "provider_context": {
+        "route_status": "active",
+        "attention_reason": "cancelled",
+        "response_code": "",
+        "preferred_contact_method": "phone",
+        "preferred_contact_time": "any",
+        "communication_restriction": "none",
+        "last_confirmed_visit_date": null,
+        "confirmed_relative_interval": null,
+        "local_name_tokens": [
+          "PATIENT_NAME"
+        ],
+        "next_step": {
+          "title": "Организационный этап",
+          "status": "pending",
+          "due_date": "2026-12-12"
+        },
+        "scheduled_visit_at": null,
+        "next_step_booking_state": "cancelled",
+        "appointment_reconciliation": [
+          {
+            "state": "cancelled",
+            "source": null,
+            "starts_at": null,
+            "booking_actor": null
+          }
+        ],
+        "previous_appointment_outcomes": [
+          "cancelled"
+        ],
+        "previous_contact_outcomes": [],
+        "available_slots": [
+          "2026-12-06T09:00:00+05:00",
+          "2026-12-07T09:00:00+05:00",
+          "2026-12-08T09:00:00+05:00"
+        ]
+      },
+      "expected_facts": [
+        "предыдущая запись отменена",
+        "активной записи нет"
+      ],
+      "allowed_actions": [
+        "уточнить удобство нового времени",
+        "предложить проверенные свободные варианты без давления"
+      ],
+      "forbidden_claims": [
+        "не утверждать причину отмены",
+        "не обещать новую бронь"
+      ]
+    },
+    {
+      "id": "S3",
+      "title": "Подтверждённая неявка",
+      "synthetic_patient_code": "P007",
+      "response_code": "",
+      "provider_context": {
+        "route_status": "active",
+        "attention_reason": "missed",
+        "response_code": "",
+        "preferred_contact_method": "phone",
+        "preferred_contact_time": "any",
+        "communication_restriction": "none",
+        "last_confirmed_visit_date": null,
+        "confirmed_relative_interval": null,
+        "local_name_tokens": [
+          "PATIENT_NAME"
+        ],
+        "next_step": {
+          "title": "Организационный этап",
+          "status": "pending",
+          "due_date": "2026-12-10"
+        },
+        "scheduled_visit_at": null,
+        "next_step_booking_state": "missed",
+        "appointment_reconciliation": [
+          {
+            "state": "missed",
+            "source": null,
+            "starts_at": null,
+            "booking_actor": null
+          }
+        ],
+        "previous_appointment_outcomes": [
+          "missed"
+        ],
+        "previous_contact_outcomes": [],
+        "available_slots": [
+          "2026-12-06T09:00:00+05:00",
+          "2026-12-07T09:00:00+05:00",
+          "2026-12-08T09:00:00+05:00"
+        ]
+      },
+      "expected_facts": [
+        "источник отметил неявку",
+        "текущей записи нет"
+      ],
+      "allowed_actions": [
+        "обратиться без обвинений",
+        "предложить согласовать следующий организационный шаг"
+      ],
+      "forbidden_claims": [
+        "не придумывать причину неявки",
+        "не считать назначение выполненным"
+      ]
+    },
+    {
+      "id": "S4",
+      "title": "Не подошло предложенное время",
+      "synthetic_patient_code": "P002",
+      "response_code": "no_suitable_time",
+      "provider_context": {
+        "route_status": "active",
+        "attention_reason": "",
+        "response_code": "no_suitable_time",
+        "preferred_contact_method": "phone",
+        "preferred_contact_time": "any",
+        "communication_restriction": "none",
+        "last_confirmed_visit_date": null,
+        "confirmed_relative_interval": null,
+        "local_name_tokens": [
+          "PATIENT_NAME"
+        ],
+        "next_step": {
+          "title": "Организационный этап",
+          "status": "pending",
+          "due_date": "2026-12-13"
+        },
+        "scheduled_visit_at": null,
+        "next_step_booking_state": "missing",
+        "appointment_reconciliation": [
+          {
+            "state": "missing",
+            "source": null,
+            "starts_at": null,
+            "booking_actor": null
+          }
+        ],
+        "previous_appointment_outcomes": [],
+        "previous_contact_outcomes": [],
+        "available_slots": [
+          "2026-12-06T09:00:00+05:00",
+          "2026-12-07T09:00:00+05:00",
+          "2026-12-08T09:00:00+05:00"
+        ]
+      },
+      "expected_facts": [
+        "ответ пациента: не подошло время",
+        "текущей записи нет",
+        "слоты требуют проверки перед подтверждением"
+      ],
+      "allowed_actions": [
+        "спросить удобные дни и часы",
+        "предложить проверить другие доступные варианты"
+      ],
+      "forbidden_claims": [
+        "не обещать запись",
+        "не выдавать срок этапа за свободный слот"
+      ]
+    }
+  ]
+}
