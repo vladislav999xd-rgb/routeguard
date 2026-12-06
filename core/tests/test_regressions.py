@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from django.db.models import Q
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from core.demo import create_qa_demo_workspace
@@ -162,6 +163,10 @@ class RouteGuardRegressionTests(TestCase):
             ).exists()
         )
 
+        with self.assertRaises(DomainError):
+            complete_step(self.workspace, second.id, None)
+        self.workspace.demo_date = timezone.localtime(slot.starts_at).date() + timedelta(days=1)
+        self.workspace.save(update_fields=["demo_date"])
         complete_step(self.workspace, second.id, None)
 
         route.refresh_from_db()

@@ -659,6 +659,18 @@ def complete_step(workspace, step_id, user):
         raise DomainError("Выполнить шаг можно только в активном маршруте.")
     _ensure_previous_required_steps_complete(workspace, step)
     appointment = step.appointments.filter(status=Appointment.Status.SCHEDULED).select_related("slot").first()
+    # A booking is a plan, not evidence that the visit has already happened.
+    # Check both local bookings and the reconciled synthetic/MIS feed before
+    # a reviewer can mark the step complete.
+    now = workspace.reference_now()
+    if appointment and appointment.slot.starts_at > now:
+        raise DomainError("Нельзя подтвердить выполнение до времени запланированного посещения.", status_code=409)
+    from .appointment_sync import reconcile_route_appointments
+
+    feed_state = next((row for row in reconcile_route_appointments(workspace, step.route_id)["steps"]
+                       if row["step_id"] == step.pk), None)
+    if feed_state and feed_state["starts_at"] and datetime.fromisoformat(feed_state["starts_at"]) > now:
+        raise DomainError("Нельзя подтвердить выполнение до времени запланированного посещения.", status_code=409)
     if appointment:
         appointment.status = Appointment.Status.COMPLETED
         appointment.save(update_fields=["status", "updated_at"])

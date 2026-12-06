@@ -16,6 +16,7 @@ from core.appointment_sync import reconcile_route_appointments, record_synthetic
 from core.clinical_deadlines import checksum
 from core.clinical_models import MedicalReviewer
 from core.demo import create_demo_workspace
+from core.exceptions import DomainError
 from core.models import AIGeneration, Appointment, ContactResult, Membership, Route, RouteStep, ScheduleSlot, Service, Task
 from core.organisational_analytics import organisational_snapshot
 from core.services import book_slot, complete_step, confirm_route, save_contact
@@ -73,6 +74,8 @@ class ReleaseCycle211Tests(TestCase):
             })
         states = {row["step_id"]: row["state"] for row in reconcile_route_appointments(workspace, route.pk)["steps"]}
         self.assertEqual(states, {steps[0].pk: "scheduled", steps[1].pk: "scheduled"})
+        with self.assertRaises(DomainError):
+            complete_step(workspace, steps[0].pk, medical_user)
         monitor_route(workspace, route.pk)
         self.assertFalse(route.tasks.filter(status=Task.Status.OPEN).exists())
 
@@ -102,6 +105,11 @@ class ReleaseCycle211Tests(TestCase):
         self.assertFalse(route.tasks.filter(kind=Task.Kind.FOLLOW_UP, status=Task.Status.OPEN).exists())
         self.assertEqual(organisational_snapshot(workspace)["restored_appointments"], 1)
 
+        # A future booking must not be silently treated as a completed visit.
+        with self.assertRaises(DomainError):
+            complete_step(workspace, steps[0].pk, medical_user)
+        workspace.demo_date = date(2026, 12, 8)
+        workspace.save(update_fields=["demo_date"])
         complete_step(workspace, steps[0].pk, medical_user)
         route.refresh_from_db()
         self.assertEqual(route.status, Route.Status.ACTIVE)
