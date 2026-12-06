@@ -4,7 +4,6 @@ from .models import Appointment, ContactResult, Route, Task
 
 
 def build_call_assistant(route: Route) -> dict:
-    first_name = " ".join(route.patient.full_name.split()[:2])
     step = route.steps.exclude(status="completed").order_by("sequence").first() or route.steps.order_by("sequence").first()
     appointment = (
         Appointment.objects.filter(step__route=route, status=Appointment.Status.SCHEDULED)
@@ -35,7 +34,7 @@ def build_call_assistant(route: Route) -> dict:
     )
     next_task = open_tasks[0] if open_tasks else None
 
-    opening = f"Здравствуйте, {first_name}. Меня зовут [имя], я координатор сервиса «МедМаршрут». Удобно ли сейчас говорить?"
+    opening = "Здравствуйте! Я координатор сервиса «МедМаршрут». Прежде чем продолжить, помогите подтвердить вашу личность."
     previous_contact_prompts = {
         ContactResult.Outcome.REACHED: "В прошлый раз контакт состоялся; верно ли я понимаю, что договорённости остаются актуальны?",
         ContactResult.Outcome.SLOT_AGREED: "Ранее мы согласовали время; всё ли остаётся в силе?",
@@ -44,9 +43,14 @@ def build_call_assistant(route: Route) -> dict:
         ContactResult.Outcome.DECLINED: "Ранее разговор был неудобен; можно ли сейчас коротко обсудить организационный шаг?",
         ContactResult.Outcome.REFUSED_VISIT: "Ранее вы отказались от посещения. Удобно ли уточнить дальнейший организационный порядок?",
         ContactResult.Outcome.NEEDS_DOCTOR: "Ваш вопрос передан медицинскому специалисту. Удобно ли уточнить время обратной связи?",
+        ContactResult.Outcome.NO_SUITABLE_TIME: "Ранее предложенное время не подошло. Какие дни и часы вам удобны?",
+        ContactResult.Outcome.ALREADY_BOOKED: "Вы сообщили о записи. Можно уточнить сведения, чтобы мы проверили её по надёжному источнику?",
+        ContactResult.Outcome.EXAMINED_ELSEWHERE: "Вы сообщили о посещении другой организации. Можно уточнить, как передать сведения для проверки ответственному сотруднику?",
+        ContactResult.Outcome.RESCHEDULE_REQUESTED: "Вы просили перенести посещение. Какие дни и часы вам удобны для проверки вариантов?",
+        ContactResult.Outcome.OTHER_ORGANISATIONAL: "Ранее вы сообщили об организационном вопросе. Удобно ли его сейчас уточнить?",
     }
     if last_contact:
-        prompt = previous_contact_prompts[last_contact.outcome]
+        prompt = previous_contact_prompts.get(last_contact.outcome, "Удобно ли обсудить следующий организационный шаг?")
         questions = [prompt, *questions]
     offer = "Я могу предложить доступные варианты. Запись оформлю только после вашего подтверждения."
     closing = "Спасибо. Я зафиксирую результат разговора и согласованное следующее действие."

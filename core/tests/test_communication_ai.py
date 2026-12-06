@@ -1,7 +1,7 @@
 """Synthetic-only, budgeted organisational AI calls with no patient identifiers."""
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as datetime_timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -12,11 +12,12 @@ from django.utils import timezone
 from core.ai_services import (approve_communication_script, communication_script_payload,
     generate_communication_script)
 from core.communication_ai import (build_communication_context, communication_context_hash,
-    validate_communication_draft)
-from core.demo import create_demo_workspace
+    render_local_communication_names, validate_communication_draft, _available_slots, _date, _local_timestamp)
+from core.demo import create_demo_workspace, create_qa_demo_workspace
 from core.exceptions import DomainError
 from core.llm_client import LLMError
-from core.models import AIBudget, AIGeneration, AppointmentFeedEvent, Membership, Patient, Route, Workspace
+from core.models import (AIBudget, AIGeneration, AppointmentFeedEvent, Facility, Membership,
+    Patient, Route, ScheduleSlot, Specialist, Workspace)
 
 
 def safe_reply():
@@ -44,6 +45,30 @@ class CommunicationAITests(TestCase):
         return SimpleNamespace(payload=payload or safe_reply(), model="mock", returned_model="mock",
             prompt_tokens=30, completion_tokens=20, additional_tokens=3,
             usage_details={"total_tokens": 53}, attempts=1)
+
+    def test_provider_slot_timestamps_use_clinic_local_time(self):
+        utc_time = datetime(2026, 12, 7, 8, 0, tzinfo=datetime_timezone.utc)
+        self.assertEqual(_date(utc_time), "2026-12-07T13:00:00+05:00")
+        self.assertEqual(_local_timestamp(utc_time.isoformat()), "2026-12-07T13:00:00+05:00")
+
+    def test_available_slots_exclude_earlier_times_on_reference_day(self):
+        route = Route.objects.filter(workspace=self.workspace, status=Route.Status.ACTIVE).first()
+        step = route.steps.first()
+        specialist = Specialist.objects.filter(workspace=self.workspace, service=step.service).first()
+        facility = Facility.objects.filter(workspace=self.workspace).first()
+        reference = self.workspace.reference_now()
+        earlier = reference - timedelta(minutes=37)
+        later = reference + timedelta(minutes=37)
+        ScheduleSlot.objects.create(workspace=self.workspace, service=step.service,
+            specialist=specialist, facility=facility, starts_at=earlier)
+        ScheduleSlot.objects.create(workspace=self.workspace, service=step.service,
+            specialist=specialist, facility=facility, starts_at=later)
+        with patch("core.communication_ai.executable_steps", return_value=[step]), \
+             patch("core.communication_ai.clinical_slot_bounds",
+                   return_value=(reference.date(), (reference + timedelta(days=2)).date())):
+            slots = _available_slots(route, step)
+        self.assertNotIn(_date(earlier), slots)
+        self.assertIn(_date(later), slots)
 
     def test_context_is_allowlisted_and_excludes_patient_and_medical_text(self):
         self.route.patient.full_name = "СЕКРЕТНЫЙ ПАЦИЕНТ"
@@ -84,6 +109,124 @@ class CommunicationAITests(TestCase):
         draft["questions"] = ["Согласуем организационный шаг до 23 декабря?"]
         self.assertEqual(validate_communication_draft(draft, context)["questions"], draft["questions"])
         draft["opening"] = "Здравствуйте! До 23 декабря нужен следующий шаг. Подтвердите личность."
+        with self.assertRaises(ValueError):
+            validate_communication_draft(draft, context)
+
+    def test_dates_and_times_must_belong_to_their_actual_fact_roles(self):
+        context = {
+            "last_confirmed_visit_date": "2026-11-23",
+            "next_step": {"due_date": "2026-12-23"},
+            "scheduled_visit_at": "2026-12-25T11:30:00+05:00",
+            "next_step_booking_state": "scheduled",
+            "available_slots": ["2026-12-24T10:30:00+05:00", "2026-12-25T12:15:00+05:00"],
+        }
+        for line in (
+            "Вы были на приёме 23 декабря.",  # deadline claimed as previous visit
+            "Организационный шаг нужно выполнить до 23 ноября.",  # prior visit as deadline
+            "Есть свободное время 23 декабря.",  # deadline claimed as slot
+            "Вижу запись на 24 декабря.",  # available slot claimed as booked
+            "Есть свободное время 24 декабря в 11:30.",  # booking time claimed as slot
+            "Есть свободное время 25 декабря в 10:30.",  # valid date and clock from different slots
+            "Могу предложить свободное время в 09:00.",
+        ):
+            with self.subTest(line=line):
+                draft = safe_reply()
+                draft["offer"] = line
+                with self.assertRaises(ValueError):
+                    validate_communication_draft(draft, context)
+        for line in (
+            "Вы были на приёме 23 ноября.",
+            "Согласуем организационный шаг до 23 декабря?",
+            "Вижу запись на 25 декабря в 11:30.",
+            "Могу предложить свободное время 24 декабря в 10:30 после проверки расписания.",
+        ):
+            with self.subTest(accepted=line):
+                draft = safe_reply()
+                draft["offer"] = line
+                self.assertEqual(validate_communication_draft(draft, context)["offer"], line)
+
+    def test_grouped_spoken_slot_dates_check_every_day_and_clock(self):
+        context = {
+            "next_step": {"due_date": "2026-12-13"},
+            "next_step_booking_state": "missing",
+            "available_slots": [
+                "2026-12-06T09:00:00+05:00",
+                "2026-12-07T09:00:00+05:00",
+                "2026-12-08T09:00:00+05:00",
+            ],
+        }
+        draft = safe_reply()
+        draft["offer"] = ("Я проверю свободные варианты 6, 7 и 8 декабря в 9:00 "
+                          "и предложу их для согласования без обещания записи.")
+        self.assertEqual(validate_communication_draft(draft, context)["offer"], draft["offer"])
+        for unsafe in (
+            "Я проверю свободные варианты 6, 7 и 9 декабря в 9:00.",
+            "Я проверю свободные варианты 6 и 9 декабря в 9:00.",
+            "Я проверю свободные варианты 6, 7 и 8 декабря в 10:00.",
+            "Я проверю свободные варианты 6, 7 и 13 декабря в 9:00.",
+        ):
+            with self.subTest(unsafe=unsafe):
+                draft["offer"] = unsafe
+                with self.assertRaises(ValueError):
+                    validate_communication_draft(draft, context)
+
+    def test_booking_claims_require_verified_state_and_completion_is_never_inferred(self):
+        context = {"next_step": None, "available_slots": [], "next_step_booking_state": "unknown"}
+        for line in ("Вы записаны на приём.", "Запись есть.", "Запись отсутствует.",
+                     "Не вижу подтверждённой записи.", "Пока вы не записались.",
+                     "Назначение выполнено.", "Этап завершён."):
+            with self.subTest(line=line):
+                draft = safe_reply()
+                draft["offer"] = line
+                with self.assertRaises(ValueError):
+                    validate_communication_draft(draft, context)
+        context["next_step_booking_state"] = "missing"
+        draft = safe_reply()
+        draft["questions"] = ["Вижу, что вы пока не записались. Подскажите, какое время удобно?"]
+        self.assertEqual(validate_communication_draft(draft, context)["questions"], draft["questions"])
+
+    def test_confirmed_relative_interval_requires_exact_anchor_and_amount(self):
+        context = {"next_step": None, "available_slots": [],
+                   "confirmed_relative_interval": {"amount": 2, "unit": "weeks", "reference_event": "previous_visit"}}
+        draft = safe_reply()
+        draft["questions"] = ["По итогам приёма следующий шаг рекомендован через две недели. Удобно обсудить запись?"]
+        self.assertEqual(validate_communication_draft(draft, context)["questions"], draft["questions"])
+        for line in ("По итогам приёма следующий шаг рекомендован через три недели.",
+                     "Следующий шаг нужен через две недели.",
+                     "Ориентируйтесь на следующей неделе."):
+            draft["questions"] = [line]
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                validate_communication_draft(draft, context)
+
+    def test_fabricated_names_and_unverified_free_windows_are_rejected(self):
+        context = {"next_step": None, "available_slots": []}
+        for line in ("Вы были у доктора Иванова.", "Вы были у Иванова.",
+                     "У нас есть свободное время на консультацию.",
+                     "В расписании есть место."):
+            draft = safe_reply()
+            draft["questions"] = [line]
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                validate_communication_draft(draft, context)
+
+    def test_only_verified_local_name_tokens_can_be_rendered_after_identity(self):
+        qa_workspace = create_qa_demo_workspace()
+        route = Route.objects.filter(workspace=qa_workspace, patient__code="P005").first()
+        self.assertIsNotNone(route)
+        context = build_communication_context(route)
+        self.assertIn("VISIT_CLINICIAN", context["local_name_tokens"])
+        self.assertNotIn(route.patient.full_name, json.dumps(context, ensure_ascii=False))
+        draft = safe_reply()
+        draft["questions"] = ["{{PATIENT_NAME}}, вы были на приёме у {{VISIT_CLINICIAN}}. Удобно обсудить следующий шаг?"]
+        cleaned = validate_communication_draft(draft, context)
+        self.assertIn("{{VISIT_CLINICIAN}}", cleaned["questions"][0])
+        rendered = render_local_communication_names(cleaned, route)
+        self.assertIn(route.patient.full_name, rendered["questions"][0])
+        for token in ("{{UNVERIFIED}}", "{{BAD1}}"):
+            draft["questions"] = [f"Подскажите, {token}, удобно говорить?"]
+            with self.subTest(token=token), self.assertRaises(ValueError):
+                validate_communication_draft(draft, context)
+        draft = safe_reply()
+        draft["opening"] = "Здравствуйте, {{PATIENT_NAME}}! Помогите подтвердить вашу личность."
         with self.assertRaises(ValueError):
             validate_communication_draft(draft, context)
 

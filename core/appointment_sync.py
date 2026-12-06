@@ -166,6 +166,26 @@ def _dependencies_complete(route, step):
     return not prior.exclude(status=RouteStep.Status.COMPLETED).exists()
 
 
+def _predecessors_booked_before(route, step, starts_at, reconciled):
+    """A future, ordered booking is provisional, not proof of step completion.
+
+    A physician may schedule all visits at once. The later booking needs review
+    only when an unfinished predecessor lacks a valid, earlier booking. Actual
+    step completion still requires the separate medical confirmation command.
+    """
+    prior = route.steps.filter(required=True)
+    prior = prior.filter(sequence__lt=step.sequence) if step.predecessor_sequences is None else prior.filter(
+        sequence__in=step.predecessor_sequences,
+    )
+    for predecessor in prior:
+        if predecessor.status == RouteStep.Status.COMPLETED:
+            continue
+        state = reconciled.get(predecessor.pk)
+        if not state or state[0] != "scheduled" or state[1] is None or state[1] >= starts_at:
+            return False
+    return True
+
+
 def reconcile_route_appointments(workspace, route_id):
     """Read-only classification; neither appointments nor clinical steps are changed."""
     route = Route.objects.filter(workspace=workspace, pk=route_id).select_related("patient").first()
@@ -185,6 +205,7 @@ def reconcile_route_appointments(workspace, route_id):
         elif step_id in mapped:
             mapped[step_id].append(event)
     result = []
+    reconciled = {}
     for step in steps:
         local = list(step.appointments.filter(workspace=workspace).select_related("slot").order_by("-created_at", "-pk"))
         external = mapped[step.pk]
@@ -204,7 +225,8 @@ def reconcile_route_appointments(workspace, route_id):
             chosen = current_external[0] if current_external else current_local
             starts_at = chosen.starts_at if current_external else chosen.slot.starts_at
             source = "synthetic" if current_external else "local"
-            if not _dependencies_complete(route, step):
+            if not (_dependencies_complete(route, step) or
+                    _predecessors_booked_before(route, step, starts_at, reconciled)):
                 state = "dependency_conflict"
             else:
                 from .services import clinical_slot_bounds
@@ -242,4 +264,5 @@ def reconcile_route_appointments(workspace, route_id):
             "starts_at": starts_at.isoformat() if starts_at else None,
             "booking_actor": current_external[0].booking_actor if source == "synthetic" else None,
         })
+        reconciled[step.pk] = (state, starts_at)
     return {"route_id": route.pk, "steps": result}

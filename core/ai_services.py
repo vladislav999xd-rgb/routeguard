@@ -520,22 +520,45 @@ def communication_context_hash(route, response_code=""):
 
 def communication_script_payload(row, route):
     """A strictly allowlisted DTO; the saved result may never add patient fields."""
-    from .communication_ai import communication_template
+    from .ai_assistant import ScriptValidationError
+    from .communication_ai import (RESPONSE_CODES, communication_template,
+                                   render_local_communication_names)
     if row.workspace_id != route.workspace_id or row.route_id != route.pk or row.kind != "communication_script":
         raise DomainError("Сценарий не найден.", status_code=404)
-    response_code = row.result.get("response_code", "")
+    result = row.result if isinstance(row.result, dict) else {}
+    response_code = result.get("response_code", "")
+    invalid_code = response_code not in RESPONSE_CODES
+    if invalid_code:
+        response_code = ""
     current_hash = communication_context_hash(route, response_code)
-    script = {key: row.result.get(key) for key in ("scenario", "goal", "opening", "questions", "offer", "closing")}
-    if not all(script.values()):
+    stale = row.source_hash != current_hash
+    script = {key: result.get(key) for key in ("scenario", "goal", "opening", "questions", "offer", "closing")}
+    structurally_valid = (all(isinstance(script[key], str) and script[key].strip()
+                              for key in ("scenario", "goal", "opening", "offer", "closing"))
+                          and isinstance(script["questions"], list)
+                          and bool(script["questions"])
+                          and all(isinstance(item, str) and item.strip() for item in script["questions"]))
+    invalid_saved = invalid_code or not structurally_valid
+    source = result.get("source") if result.get("source") in {"provider_draft", "template"} else "template"
+    if invalid_saved:
         script = communication_template(response_code)
+        source = "template"
+    elif not stale:
+        try:
+            script = render_local_communication_names(script, route)
+        except ScriptValidationError:
+            script = communication_template(response_code)
+            source = "template"
+            invalid_saved = True
+    effective_status = "rejected" if invalid_saved else row.status
     return {
-        "id": row.pk, "status": row.status,
-        "source": row.result.get("source", "template"),
+        "id": row.pk, "status": effective_status,
+        "source": source,
         "response_code": response_code,
-        "review_required": row.reviewed_at is None,
-        "approval_status": "approved" if row.reviewed_at else "pending",
+        "review_required": invalid_saved or row.reviewed_at is None,
+        "approval_status": "approved" if row.reviewed_at and not invalid_saved else "pending",
         "context_hash": row.source_hash,
-        "stale": row.source_hash != current_hash,
+        "stale": stale or invalid_code,
         **script,
         "full_text": "\n\n".join((script["opening"], *script["questions"], script["offer"], script["closing"])),
         "model": row.model,
@@ -545,7 +568,7 @@ def communication_script_payload(row, route):
         "additional_tokens": row.additional_tokens,
         "duration_ms": row.duration_ms,
         "estimated_cost": str(row.estimated_cost),
-        "error_code": row.error_code,
+        "error_code": "invalid_saved_script" if invalid_saved else row.error_code,
     }
 
 

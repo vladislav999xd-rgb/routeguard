@@ -188,6 +188,64 @@ class AppointmentSyncTests(TestCase):
         second.refresh_from_db()
         self.assertEqual(second.status, RouteStep.Status.PENDING)
 
+    def test_physician_books_sequential_visits_then_patient_misses_first(self):
+        """Advance booking is not a false alarm; a real missed visit is."""
+        second = RouteStep.objects.create(
+            workspace=self.workspace, route=self.route, sequence=2,
+            predecessor_sequences=[1], service=self.service,
+            title="Следующий синтетический этап", due_date=date(2026, 12, 20),
+        )
+        self.send(starts_at=self.when(15))
+        record_synthetic_appointment_event(self.workspace, self.admin, {
+            "event_uid": "doctor-booked-second", "appointment_uid": "doctor-second",
+            "patient_id": self.patient.pk, "service_id": self.service.pk,
+            "step_id": second.pk, "state": "scheduled", "booking_actor": "doctor",
+            "starts_at": self.when(17), "observed_at": self.when(6, 9),
+        })
+        states = {row["step_id"]: row["state"] for row in
+                  reconcile_route_appointments(self.workspace, self.route.pk)["steps"]}
+        self.assertEqual(states, {self.step.pk: "scheduled", second.pk: "scheduled"})
+        monitor_route(self.workspace, self.route.pk)
+        self.assertFalse(self.route.tasks.filter(status=Task.Status.OPEN).exists())
+
+        self.send(event_uid="doctor-missed-first", state="missed", observed_at=self.when(16))
+        states = {row["step_id"]: row["state"] for row in
+                  reconcile_route_appointments(self.workspace, self.route.pk)["steps"]}
+        self.assertEqual(states[self.step.pk], "missed")
+        self.assertEqual(states[second.pk], "dependency_conflict")
+        monitor_route(self.workspace, self.route.pk)
+        self.assertEqual(self.route.tasks.filter(kind=Task.Kind.FOLLOW_UP, status=Task.Status.OPEN).count(), 1)
+        self.assertEqual(self.route.tasks.filter(kind=Task.Kind.REVIEW, status=Task.Status.OPEN).count(), 1)
+        self.step.refresh_from_db()
+        self.assertEqual(self.step.status, RouteStep.Status.PENDING)
+        self.assertEqual(second.status, RouteStep.Status.PENDING)
+
+    def test_future_dependent_booking_still_requires_earlier_predecessor_slot(self):
+        second = RouteStep.objects.create(
+            workspace=self.workspace, route=self.route, sequence=2,
+            predecessor_sequences=[1], service=self.service,
+            title="Следующий синтетический этап", due_date=date(2026, 12, 20),
+        )
+        self.send(starts_at=self.when(17))
+        record_synthetic_appointment_event(self.workspace, self.admin, {
+            "event_uid": "doctor-booked-second", "appointment_uid": "doctor-second",
+            "patient_id": self.patient.pk, "service_id": self.service.pk,
+            "step_id": second.pk, "state": "scheduled", "booking_actor": "doctor",
+            "starts_at": self.when(15), "observed_at": self.when(6, 9),
+        })
+        states = {row["step_id"]: row["state"] for row in
+                  reconcile_route_appointments(self.workspace, self.route.pk)["steps"]}
+        self.assertEqual(states[self.step.pk], "scheduled")
+        self.assertEqual(states[second.pk], "dependency_conflict")
+        self.assertEqual(self.route.tasks.filter(kind=Task.Kind.REVIEW, status=Task.Status.OPEN).count(), 1)
+
+        self.send(event_uid="doctor-moved-first", state="rescheduled",
+                  starts_at=self.when(14), observed_at=self.when(6, 10))
+        states = {row["step_id"]: row["state"] for row in
+                  reconcile_route_appointments(self.workspace, self.route.pk)["steps"]}
+        self.assertEqual(states, {self.step.pk: "scheduled", second.pk: "scheduled"})
+        self.assertFalse(self.route.tasks.filter(status=Task.Status.OPEN).exists())
+
     def test_event_idempotency_scope_and_authorization(self):
         event = self.send()
         self.assertEqual(self.send().pk, event.pk)

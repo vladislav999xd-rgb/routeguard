@@ -1,11 +1,14 @@
 """Operational metrics use only current workspace facts and never imply revenue."""
 
+from datetime import timedelta
+
 from django.test import TestCase
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from core.demo import create_demo_workspace
-from core.models import ContactResult, Membership, Route
+from core.models import Appointment, AppointmentFeedEvent, ContactResult, Membership, Route, RouteStep, ScheduleSlot
 from core.organisational_analytics import organisational_snapshot
 
 
@@ -39,3 +42,33 @@ class OrganisationalAnalyticsTests(TestCase):
         self.assertNotIn("patient", str(response.data).lower())
         client.force_authenticate(coordinator)
         self.assertEqual(client.get("/api/admin/analytics/").status_code, 403)
+
+    def test_synthetic_missed_visit_then_local_rebooking_counts_one_recovery(self):
+        workspace = create_demo_workspace()
+        route = Route.objects.get(workspace=workspace, patient__code="P003")
+        step = route.steps.get()
+        now = timezone.now()
+        for event_uid, state, observed_at in (
+            ("doctor-missed", AppointmentFeedEvent.State.MISSED, now - timedelta(minutes=2)),
+            ("same-booking-correction", AppointmentFeedEvent.State.ATTENDED, now - timedelta(minutes=1)),
+        ):
+            AppointmentFeedEvent.objects.create(workspace=workspace, event_uid=event_uid,
+                appointment_uid="doctor-booking", patient=route.patient, step=step,
+                service=step.service, state=state, booking_actor=AppointmentFeedEvent.BookingActor.DOCTOR,
+                observed_at=observed_at)
+        baseline = organisational_snapshot(workspace)
+        self.assertEqual(baseline["restored_appointments"], 0)
+        slot = ScheduleSlot.objects.filter(workspace=workspace, service=step.service,
+            status=ScheduleSlot.Status.FREE, starts_at__gt=now).first()
+        self.assertIsNotNone(slot)
+        Appointment.objects.create(workspace=workspace, step=step, slot=slot)
+        recovered = organisational_snapshot(workspace)
+        self.assertEqual(recovered["restored_appointments"], 1)
+        self.assertEqual(recovered["restored_routes"], 0)
+        step.status = RouteStep.Status.COMPLETED
+        step.save(update_fields=["status"])
+        route.status = Route.Status.COMPLETED
+        route.save(update_fields=["status"])
+        done = organisational_snapshot(workspace)
+        self.assertEqual(done["restored_appointments"], 1)
+        self.assertEqual(done["restored_routes"], 1)

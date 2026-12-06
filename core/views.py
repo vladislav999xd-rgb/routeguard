@@ -105,8 +105,10 @@ def session_view(request):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def demo_open(request):
-    cleanup_expired_demo_workspaces()
     old = get_workspace(request, required=False)
+    if request.user.is_authenticated and (old is None or old.kind != Workspace.Kind.DEMO):
+        raise DomainError("Выйдите из постоянного пространства перед открытием гостевого демо.", status_code=403)
+    cleanup_expired_demo_workspaces()
     if old and old.kind == Workspace.Kind.DEMO:
         return Response(session_payload(request, old))
     workspace = create_demo_workspace()
