@@ -59,6 +59,7 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
   const [responseCode, setResponseCode] = useState<string>('reached')
   const [callbackAt, setCallbackAt] = useState('')
   const [script, setScript] = useState<Script | null>(null)
+  const [loadingSaved, setLoadingSaved] = useState(false)
   const [reviewed, setReviewed] = useState(false)
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
@@ -74,6 +75,32 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
     document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('keydown', onKey); trigger?.focus() }
   }, [close])
+
+  useEffect(() => {
+    if (!identityConfirmed) {
+      setScript(null)
+      return
+    }
+    const controller = new AbortController()
+    setLoadingSaved(true)
+    api<Script>(`/admin/routes/${route.id}/communication-script/`, { signal: controller.signal }).then((saved) => {
+      if (controller.signal.aborted) return
+      const savedCode = saved.response_code || 'reached'
+      if (!Number.isInteger(saved.id) || savedCode !== responseCode) return
+      if (saved.stale) {
+        setNotice('Ранее сохранённый сценарий устарел. Используйте актуальный организационный шаблон.')
+        return
+      }
+      setScript(saved)
+      setReviewed(false)
+      setNotice(saved.source === 'provider_draft'
+        ? 'Показан ранее сохранённый результат ИИ. Проверьте текст перед использованием.'
+        : 'Показан ранее сохранённый резервный шаблон, а не результат ИИ.')
+    }).catch((reason) => {
+      if (!controller.signal.aborted) setError((reason as Error).message)
+    }).finally(() => { if (!controller.signal.aborted) setLoadingSaved(false) })
+    return () => controller.abort()
+  }, [identityConfirmed, responseCode, route.id])
 
   const verifyCurrent = async () => {
     if (!script) {
@@ -130,7 +157,7 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
   }
 
   const selected = responses.find(([code]) => code === responseCode)
-  const displayedText = script?.full_text || (responseCode === 'reached' ? route.call_assistant?.full_text : spokenContinuations[responseCode]) || ''
+  const displayedText = (!script?.stale && script?.full_text) || (responseCode === 'reached' ? route.call_assistant?.full_text : spokenContinuations[responseCode]) || ''
   const canUse = identityConfirmed && reviewed && !!displayedText && !script?.stale && !invalid
   const copy = async () => {
     if (!canUse) return
@@ -184,7 +211,7 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
           <button type="button" disabled={!canUse} onClick={copy}>Скопировать проверенный текст</button>
         </div>
         {selected && <div className="admin-call-followup"><strong>Следующее действие сотрудника</strong><p>{selected[2]}</p><small>Служебная подсказка; не зачитывайте её пациенту как реплику.</small></div>}
-        {aiAvailable ? <button type="button" className="admin-outline admin-generate-button" disabled={busy} onClick={generate}>{busy ? 'Формируем сценарий…' : aiResponses.has(responseCode) ? 'Сформировать продолжение с ИИ' : 'Сформировать сценарий с ИИ'}</button> : <p className="admin-call-notice">ИИ-сценарии пока доступны только в изолированном синтетическом демо. Используйте организационный шаблон.</p>}
+        {aiAvailable ? <button type="button" className="admin-outline admin-generate-button" disabled={busy || loadingSaved} onClick={generate}>{busy ? 'Формируем сценарий…' : aiResponses.has(responseCode) ? 'Сформировать продолжение с ИИ' : 'Сформировать сценарий с ИИ'}</button> : <p className="admin-call-notice">ИИ-сценарии пока доступны только в изолированном синтетическом демо. Используйте организационный шаблон.</p>}
       </> : <p className="admin-call-locked">Сценарий и сведения о посещении откроются после подтверждения личности.</p>}
       <form onSubmit={save}>
         {responseCode === 'callback' && <label>Когда перезвонить<input required type="datetime-local" value={callbackAt} onChange={(event) => setCallbackAt(event.target.value)}/></label>}

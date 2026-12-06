@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>МедМаршрут — автономная демонстрация 2.1.1</title>
+<style>
+:root{color-scheme:light;--ink:#172622;--sage:#356a59;--line:#dce5dd;--paper:#f5f7f3}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,Arial,sans-serif}
+header{background:#1d3029;color:white;padding:28px max(5vw,24px)}header small{color:#aec8ba;letter-spacing:.13em;text-transform:uppercase}
+h1{font-size:clamp(2rem,4vw,3.3rem);margin:.3em 0;line-height:1.12}h2{font-size:1.4rem;margin:0 0 12px}p{margin:8px 0}
+main{max-width:1120px;margin:auto;padding:32px 20px 60px}.note{background:#e8f1ea;border-left:4px solid var(--sage);padding:16px 20px;border-radius:8px;margin-bottom:24px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}.card{background:white;border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:0 6px 20px #1d302909}
+.step{font-size:.77rem;letter-spacing:.12em;text-transform:uppercase;color:var(--sage);font-weight:700}.pill{display:inline-block;background:#e6f0e9;border-radius:999px;padding:5px 12px;font-size:.8rem;color:#23503e}
+.script{margin-top:24px;display:grid;grid-template-columns:1fr 1.4fr;gap:16px}.script blockquote{margin:12px 0;padding:14px 18px;border-left:3px solid var(--sage);background:#f8faf8;border-radius:6px}
+li{margin:8px 0}footer{border-top:1px solid var(--line);padding-top:20px;margin-top:30px;color:#51645c;font-size:.87rem}
+@media(max-width:740px){.script{grid-template-columns:1fr}}
+</style></head><body>
+<header><small>МедМаршрут · автономная выставочная версия</small><h1>Врач назначает.<br>МедМаршрут контролирует выполнение.</h1>
+<p>Синтетический сценарий. Страница работает без интернета и не отправляет запросов к ИИ.</p></header>
+<main><div class="note"><strong>Записанный показ, не работающая система.</strong> Действия ниже воспроизводят проверенный тестовый маршрут. Скрипт ИИ справа — сохранённый настоящий ответ GigaChat на другом синтетическом примере, полученный в локальной лаборатории 6 декабря 2026 года. Он не запускается повторно.</div>
+<section class="grid" aria-label="Путь пациента">
+<div class="card"><span class="step">01 · Назначения</span><h2>Врач оформил маршрут</h2><p>Несколько посещений заранее согласованы. Система сопоставляет этапы и существующие записи.</p><span class="pill">Учебные данные</span></div>
+<div class="card"><span class="step">02 · Контроль</span><h2>Один визит пропущен</h2><p>Пропуск обязательного этапа обнаружен автоматически. Для записи, которая идёт по плану, лишняя задача не создаётся.</p></div>
+<div class="card"><span class="step">03 · Сотрудник</span><h2>Появилась задача</h2><p>Администратор открывает её, подтверждает личность пациента и согласует организационное продолжение.</p></div>
+<div class="card"><span class="step">04 · Восстановление</span><h2>Маршрут продолжается</h2><p>После подтверждённой записи контакт и следующий шаг сохраняются в истории; аналитика обновляется.</p></div>
+</section>
+<section class="script" aria-label="Записанный ответ ИИ">
+<div class="card"><span class="step">Сохранённый ответ модели · S1</span><h2>Нет записи на повторный приём после состоявшегося посещения</h2><p>Первый визит состоялся. На повторный приём записи ещё нет. Срок этапа не выдаётся за свободное окно.</p>
+<p><strong>Модель:</strong> GigaChat/GigaChat-4-708B-A41<br><strong>Время:</strong> 5827 мс<br><strong>Токены:</strong> 800 вход / 416 выход</p>
+<p>Маркер <code>{{PATIENT_NAME}}</code> заполняется локально после проверки личности и не передавался модели как ФИО.</p></div>
+<div class="card"><h2>Реплики для сотрудника</h2><blockquote>Здравствуйте! Я администратор клиники. Чтобы продолжить разговор, помогите, пожалуйста, подтвердить вашу личность.</blockquote><ol><li>Подскажите, сейчас удобно уделить пару минут организационному вопросу по вашему маршруту?</li>
+<li>Если время есть: как вам удобнее — обсудить варианты прямо сейчас или мне сначала сверить расписание и вернуться к вам?</li>
+<li>Вам было бы комфортнее ориентироваться на первую половину дня или на середину дня, как в предложенных вариантах?</li>
+<li>Нужно ли мне учитывать какие-то ваши пожелания по дню недели, прежде чем я сверю свободные окна?</li>
+<li>Могу ли я после проверки расписания предложить вам конкретный вариант для согласования, или вы предпочтёте выбрать сами из нескольких?</li></ol><blockquote>Я повторно сверю свободные окна в расписании и предложу вам варианты для согласования — например, ближайшие будние дни в середине дня, если они подойдут вам по времени.</blockquote><blockquote>Спасибо, {{PATIENT_NAME}}. Я зафиксирую ваш ответ и согласованный организационный шаг; когда вариант будет подтверждён с вашей стороны, я передам его в расписание.</blockquote></div>
+</section>
+<footer>Автономная страница предназначена для показа концепции и сохранённого синтетического ответа. Она не демонстрирует новые API-запросы, медицинское утверждение или реальную запись пациента.</footer>
+</main></body></html>
