@@ -14,8 +14,8 @@ IW-12;Параллельные отменённые этапы сохраняю�
 IW-13;Контакт требует согласия и безопасного демо номера;PASS;core/tests/test_appointment_sync.py:test_patient_contact_requires_consent_and_demo_number;Демо номера непригодны для звонков
 IW-14;Разграничение руководителя и администратора на backend;PASS;core/tests/test_organisational_analytics.py:test_manager_can_view_aggregates_but_front_desk_cannot;Проверено также Playwright
 IW-15;Формулы показателей задокументированы;PASS;core/organisational_analytics.py и docs/intelligent-workflow-2.1/REPORT.md;Без финансовой оценки
-IW-16;Конкурентное бронирование на PostgreSQL;PENDING CI;.github/workflows/tests.yml;Локальный PostgreSQL отсутствует
-IW-17;Существующие Django тесты;PASS;335 тестов 2 SQLite skip;PostgreSQL CI ожидается
+IW-16;Конкурентное бронирование на PostgreSQL;PASS;GitHub Actions run 47622956410 postgres job;335 тестов без пропусков
+IW-17;Существующие Django тесты;PASS;335 тестов SQLite 2 skip и PostgreSQL 0 skip;GitHub Actions run 47622956410
 IW-18;TypeScript сборка аудит зависимостей;PASS;npm run typecheck npm audit --omit=dev npm run build;0 уязвимостей
 IW-19;Полный браузерный набор и снимки;PASS;112 Playwright вариантов 50 passed 62 skipped;Пропуски обусловлены условиями тестов
 IW-20;Реальная МИС;NOT IMPLEMENTED;Синтетический источник событий;Потребуется отдельное соглашение и интерфейс
