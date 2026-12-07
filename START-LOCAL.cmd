@@ -46,6 +46,8 @@ if not exist "frontend\node_modules\vite\bin\vite.js" (
 echo Preparing isolated local database...
 "%VENV_PY%" manage.py migrate --noinput
 if errorlevel 1 goto failed
+"%VENV_PY%" scripts\provision_local_access.py
+if errorlevel 1 goto failed
 "%VENV_PY%" manage.py check
 if errorlevel 1 goto failed
 
