@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 test('workday groups show matching routes, reset, navigate, and refresh after a change', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-07T18:59:30Z') })
   const route = (id: number, patientId: number, level: string, score: number) => ({
     id, patient_id: patientId, patient_code: `P${patientId}`, patient_name: `Синтетический пациент ${patientId}`,
     assignee_name: null, status: 'active', status_label: 'В работе', attention_reason: '', attention_label: '',
@@ -17,7 +18,7 @@ test('workday groups show matching routes, reset, navigate, and refresh after a 
     let data: unknown = {}
     if (url.pathname === '/api/session/') data = {
       authenticated: true, user: { username: 'test', name: 'Тестовый сотрудник' }, role: 'front_desk',
-      workspace: { id: 'synthetic', kind: 'demo', name: 'Учебное пространство', demo_date: '2026-12-07', expires_at: null },
+      workspace: { id: 'synthetic', kind: 'demo', name: 'Учебное пространство', demo_date: '2026-12-05', expires_at: null },
     }
     else if (url.pathname === '/api/admin/dashboard/') {
       const filter = url.searchParams.get('priority') || 'all'
@@ -36,6 +37,9 @@ test('workday groups show matching routes, reset, navigate, and refresh after a 
   })
 
   await page.goto('/app')
+  await expect(page.locator('.admin-top-date')).toContainText('7 дек.')
+  await page.clock.runFor(60_000)
+  await expect(page.locator('.admin-top-date')).toContainText('8 дек.')
   const cards = page.locator('.admin-priority-card')
   const rows = page.locator('.admin-queue-row')
   await expect(cards.locator('b')).toHaveText(['2', '1', '1'])
