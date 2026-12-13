@@ -45,6 +45,39 @@ class CommunicationAITests(TestCase):
         Membership.objects.create(workspace=cls.workspace, user=cls.user, role=Membership.Role.FRONT_DESK)
         cls.route = Route.objects.filter(workspace=cls.workspace).select_related("study", "patient").first()
 
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_registered_demo_plan_call_only_and_tamper_protection(self, transport):
+        from core.ai_services import synthetic_source
+        from core.services import register_patient, create_approved_demo_route
+
+        patient = register_patient(self.workspace, "Тестов Демо Синтетический", "1990-01-01", self.user)
+        patient.contact_phone = "DEMO-0001"
+        patient.contact_allowed = True
+        patient.preferred_contact_method = "phone"
+        patient.save()
+        route = create_approved_demo_route(self.workspace, patient.pk, "follow-up-consultation", self.user)
+        with self.assertRaises(DomainError):
+            synthetic_source(route.study)
+        transport.return_value = self.result({**safe_reply(), "questions": [
+            "Звоню по поводу консультации по результатам. Записи пока нет. Подобрать удобное время?"
+        ]})
+        client = APIClient()
+        client.force_authenticate(self.user)
+        url = f"/api/admin/routes/{route.pk}/communication-script/"
+        response = client.post(url, {}, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["source"], "provider_draft")
+        for value in (patient.full_name, patient.contact_phone, route.study.uid, route.study.conclusion):
+            self.assertNotIn(value, str(transport.call_args))
+        route.study.conclusion += "!"
+        route.study.save()
+        self.assertEqual(client.post(url, {}, format="json").status_code, 403)
+        route.study.conclusion = route.study.conclusion[:-1]
+        route.study.save()
+        route.steps.filter(sequence=1).update(title="Подмена")
+        self.assertEqual(client.post(url, {}, format="json").status_code, 403)
+        transport.assert_called_once()
+
     def result(self, payload=None):
         return SimpleNamespace(payload=payload or safe_reply(), model="mock", returned_model="mock",
             prompt_tokens=30, completion_tokens=20, additional_tokens=3,

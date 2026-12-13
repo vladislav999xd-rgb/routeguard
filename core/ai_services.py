@@ -492,6 +492,33 @@ def reconcile_generation(workspace, user, generation_id, *, input_tokens, output
     return row
 
 
+def _approved_call_plan(route):
+    """Recognise only server-created demo plans, exclusively for call drafts."""
+    from .services import APPROVED_DEMO_ROUTE_PLANS
+
+    study = route.study
+    patient = route.patient
+    if (patient.workspace_id != route.workspace_id or study.patient_id != patient.pk
+            or not re.fullmatch(r"P[0-9]+", patient.code)
+            or not re.fullmatch(rf"DEMO-{patient.code}-[A-F0-9]{{10}}", study.uid)):
+        return False
+    for plan in APPROVED_DEMO_ROUTE_PLANS.values():
+        if study.study_type != plan["study_type"] or study.conclusion != plan["conclusion"]:
+            continue
+        if not route.events.filter(workspace_id=route.workspace_id, event_type="route_created",
+                                   demo_date=study.study_date,
+                                   message=f"Создан синтетический маршрут: {plan['title']}").exists():
+            continue
+        steps = list(route.steps.order_by("sequence").values_list(
+            "workspace_id", "sequence", "title", "service__workspace_id", "service__name",
+            "required", "confirmation_required"))
+        expected = [(route.workspace_id, i, step["title"], route.workspace_id, step["service"],
+                     True, step["confirmation_required"]) for i, step in enumerate(plan["steps"], 1)]
+        if steps == expected:
+            return True
+    return False
+
+
 def authorize_communication(workspace, user, route):
     """The front desk may draft only from an unchanged built-in synthetic source."""
     # A copied conclusion does not prove that the linked patient and event stream
@@ -505,7 +532,8 @@ def authorize_communication(workspace, user, route):
         raise DomainError("Срок демонстрационного пространства истёк.", code="workspace_expired", status_code=403)
     if route.workspace_id != workspace.pk or route.study.workspace_id != workspace.pk:
         raise DomainError("Маршрут не найден.", status_code=404)
-    synthetic_source(route.study)
+    if not _approved_call_plan(route):
+        synthetic_source(route.study)
     patient = route.patient
     if (not patient.contact_allowed or patient.preferred_contact_method != Patient.ContactMethod.PHONE
             or patient.communication_restriction in {Patient.CommunicationRestriction.NO_CALLS,
