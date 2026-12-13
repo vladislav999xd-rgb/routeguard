@@ -1,8 +1,15 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { CalendarPlus, Clock3, PhoneCall, CalendarCheck, Stethoscope, CircleMinus, History, MessagesSquare, X } from 'lucide-react'
 import { api, post } from '../api'
 
+import { CallTimes, slotDate, type CallStep, type CallSlot } from './CallTimes'
+import { clinicTime } from './DesktopControls'
+
 type Script = {
+  opening?: string
+  questions?: string[]
+  offer?: string
+  closing?: string
   id: number
   status: string
   source: 'provider_draft' | 'template'
@@ -24,7 +31,11 @@ type RouteForCall = {
   patient_name: string
   patient_code: string
   communication_context_hash?: string | null
-  call_assistant: { full_text: string; guidance?: Record<string, { action: string; summary: string }> } | null
+  call_booking_step_id?:number|null
+  steps:CallStep[]
+  contacts:{id:number; outcome:string; outcome_label:string; created_at:string; summary?:string}[]
+  contact?:{phone:string|null}|null
+  call_assistant: { questions:string[]; full_text: string; guidance?: Record<string, { action: string; summary: string }> } | null
 }
 
 const responses = [
@@ -55,8 +66,17 @@ const spokenContinuations: Record<string, string> = {
 }
 
 export default function CommunicationDialog({ route, close, onSaved, aiAvailable }: { route: RouteForCall; close: () => void; onSaved: () => void; aiAvailable: boolean }) {
-  const [identityConfirmed, setIdentityConfirmed] = useState(false)
-  const [responseCode, setResponseCode] = useState<string>('reached')
+  const dialog = useRef<HTMLDialogElement>(null)
+  const step = route.steps.find(s=>s.id===route.call_booking_step_id)
+  const [slot,setSlot] = useState<CallSlot|null>(null)
+  const [confirming,setConfirming] = useState(false)
+  const [consent,setConsent] = useState(false)
+  const [reload,setReload] = useState(0)
+  const [taskCreated,setTaskCreated] = useState(false)
+  const [answer,setAnswer] = useState('')
+  const [copied,setCopied] = useState(false)
+  const [expandedReview,setExpandedReview] = useState(false)
+  const responseCode = answer || 'reached'
   const [callbackAt, setCallbackAt] = useState('')
   const [script, setScript] = useState<Script | null>(null)
   const [loadingSaved, setLoadingSaved] = useState(false)
@@ -72,14 +92,14 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
   useEffect(() => { busyRef.current = busy }, [busy])
 
   useEffect(() => {
+    const element = dialog.current!
     const trigger = document.activeElement as HTMLElement | null
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !busyRef.current) close() }
-    document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('keydown', onKey); trigger?.focus() }
-  }, [close])
+    element.showModal()
+    return () => { element.close(); trigger?.focus() }
+  }, [])
 
   useEffect(() => {
-    if (!identityConfirmed || !canGenerate) {
+    if (!canGenerate || !aiAvailable) {
       setScript(null)
       setLoadingSaved(false)
       return
@@ -96,6 +116,7 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
       }
       setScript(saved)
       setReviewed(false)
+      setCopied(false)
       setNotice(saved.source === 'provider_draft'
         ? 'Показан ранее сохранённый результат ИИ. Проверьте текст перед использованием.'
         : 'Показан ранее сохранённый резервный шаблон, а не результат ИИ.')
@@ -103,7 +124,7 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
       if (!controller.signal.aborted) setError((reason as Error).message)
     }).finally(() => { if (!controller.signal.aborted) setLoadingSaved(false) })
     return () => controller.abort()
-  }, [identityConfirmed, responseCode, scriptUrl, canGenerate])
+  }, [aiAvailable, responseCode, scriptUrl, canGenerate])
 
   const verifyCurrent = async () => {
     if (!script) {
@@ -127,7 +148,7 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
   }
 
   const generate = async () => {
-    if (busy || !identityConfirmed || !canGenerate || busyRef.current) return
+    if (busy || !canGenerate || busyRef.current) return
     busyRef.current = true
     setBusy(true)
     setError('')
@@ -137,6 +158,7 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
     try {
       const request = aiResponses.has(responseCode) ? { response_code: responseCode } : {}
       const result = await post<Script>(`/admin/routes/${route.id}/communication-script/`, request)
+      setExpandedReview(false)
       setScript(result)
       if (result.source === 'template') setNotice('Показан резервный организационный шаблон. Ответ модели не использован.')
       if (result.stale) setNotice('Сценарий уже устарел. Обновите маршрут перед использованием.')
@@ -147,7 +169,7 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
   }
 
   const approve = async () => {
-    if (!script || busy) return
+    if (!script || busy || busyRef.current) return
     setBusy(true)
     setError('')
     try {
@@ -165,67 +187,177 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
   const summary = guidance?.summary && responseCode === 'callback' && callbackAt
     ? guidance.summary + ' ' + new Date(callbackAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
     : guidance?.summary
-  const displayedText = (!script?.stale && script?.full_text) || (responseCode === 'reached' ? route.call_assistant?.full_text : spokenContinuations[responseCode]) || ''
-  const canUse = identityConfirmed && reviewed && !!displayedText && !script?.stale && !invalid
+  const suggestions = [
+    ['reached','Хочет записаться',CalendarPlus], ['no_suitable_time','Другое время',Clock3],
+    ['callback','Перезвонить',PhoneCall], ['already_booked','Уже записан',CalendarCheck],
+    ['needs_doctor','Вопрос врачу',Stethoscope], ['refused_visit','Отказ от визита',CircleMinus],
+  ] as const
+  const contacts = [...route.contacts].sort((a,b)=>b.created_at.localeCompare(a.created_at))
+  const canBook = !!step && ['reached','no_suitable_time'].includes(responseCode)
+  const greeting = 'Здравствуйте! Это администратор клиники. Вам удобно сейчас говорить?'
+  const aiDraft = !script?.stale && script?.source === 'provider_draft'
+  const lastOutcome = contacts[0]?.outcome
+  const reason = step && step.service_name !== 'Организационный этап'
+    ? 'Звоню по поводу записи на услугу «'+step.service_name+'».'
+    : 'Звоню по поводу записи.'
+  const base = !step || (lastOutcome && lastOutcome!=='no_suitable_time')
+    ? route.call_assistant?.questions?.[0] || 'Подскажите, чем я могу помочь?'
+    : reason+' '+(lastOutcome==='no_suitable_time'
+      ? 'В прошлый раз мы не смогли подобрать время. Посмотрим другие варианты?'
+      : 'Подобрать удобное время?')
+  const prompt = aiDraft ? script.questions?.join(' ') || script.full_text : responseCode === 'reached' ? base : spokenContinuations[responseCode]
+  const continuation = slot ? 'Есть время '+slotDate(slot)+' в '+clinicTime(slot.starts_at)+(slot.facility_name?' в филиале «'+slot.facility_name+'»':'')+'. Вам подойдёт?' : ''
+  const displayedText = [responseCode==='reached'?greeting:'',continuation || prompt].filter(Boolean).join('\n\n')
+  const canUse = reviewed && !!prompt && !script?.stale && !invalid && !busy && !loadingSaved
+  const choose = (code:string) => {
+    setExpandedReview(false)
+    setAnswer(code)
+    setSlot(null)
+    setConsent(false)
+    setCopied(false)
+    setReviewed(false)
+    setNotice('')
+    setError('')
+    if(code!==responseCode) setScript(null)
+
+  }
   const copy = async () => {
     if (!canUse) return
-    try { if (await verifyCurrent()) await navigator.clipboard.writeText(displayedText) }
-    catch (reason) { setError((reason as Error).message || 'Не удалось скопировать текст.') }
+    try {
+      if (await verifyCurrent()) {
+        await navigator.clipboard.writeText(displayedText)
+        setCopied(true)
+      }
+    } catch (reason) { setError((reason as Error).message || 'Не удалось скопировать текст.') }
   }
 
   const save = async (event: FormEvent) => {
     event.preventDefault()
-    if (busy) return
-    if (responseCode !== 'no_answer' && !identityConfirmed) {
-      setError('Сначала подтвердите личность собеседника.')
-      return
-    }
+    if (busy || busyRef.current || invalid || !answer || slot) return
+    busyRef.current = true
     setBusy(true)
     setError('')
     try {
       if (!await verifyCurrent()) return
-      await post(`/routes/${route.id}/contact/`, { outcome: responseCode, note: '', callback_at: responseCode === 'callback' ? callbackAt || null : null }, { 'Idempotency-Key': idempotencyKey })
+      await post(`/routes/${route.id}/contact/`, { outcome:responseCode, note:'', callback_at:responseCode==='callback'?callbackAt||null:null }, {'Idempotency-Key':idempotencyKey})
       onSaved()
       close()
     } catch (reason) { setError((reason as Error).message) }
-    finally { setBusy(false) }
+    finally { setBusy(false); busyRef.current=false }
   }
-
-  const aiDraft = script?.source === 'provider_draft'
-  return <div className="admin-modal-backdrop" onMouseDown={() => { if (!busy) close() }}>
-    <section className="admin-modal admin-call-dialog" role="dialog" aria-modal="true" aria-label="Результат контакта" onMouseDown={(event) => event.stopPropagation()}>
-      <button className="admin-modal-close" onClick={close} disabled={busy} aria-label="Закрыть"><X/></button>
-      <h2>Связаться с пациентом</h2>
-      <p>{route.patient_name} · {route.patient_code}</p>
-      <div className="admin-identity-check">
-        <strong>Сначала подтвердите личность собеседника</strong>
-        <p>Попросите назвать данные для идентификации по правилам клиники. До подтверждения не обсуждайте посещения и назначения.</p>
-        <label><input type="checkbox" checked={identityConfirmed} onChange={(event) => { setIdentityConfirmed(event.target.checked); if (!event.target.checked) setReviewed(false) }}/> Личность подтверждена</label>
-      </div>
-      <label className="admin-call-choice">Организационный ответ пациента
-        <select aria-label="Результат разговора" disabled={busy} value={responseCode} onChange={(event) => { setResponseCode(event.target.value); setScript(null); setReviewed(false); setNotice('') }}>
-          {responses.map(([code, label]) => <option value={code} key={code}>{label}</option>)}
-        </select>
-      </label>
-      {identityConfirmed ? <>
-        <div className="admin-script">
-          <div className="admin-script-heading"><h3>{aiDraft ? 'Сценарий GigaChat' : 'Организационный шаблон звонка'}</h3><span className={`admin-script-source ${aiDraft ? 'ai' : 'template'}`}>{aiDraft ? 'Черновик ИИ' : 'Шаблон'}</span></div>
-          <small>{aiDraft ? 'Сформирован ИИ по разрешённому организационному контексту. Требуется проверка сотрудника.' : 'Резервный текст. Проверьте его перед разговором.'}</small>
-          {displayedText ? <p>{displayedText}</p> : <p>Сценарий пока недоступен. Используйте только подтверждённые организационные сведения.</p>}
-          {notice && <p className="admin-call-notice" role="status">{notice}</p>}
-          {script?.error_code && <small>Код результата: {script.error_code}</small>}
-          {script && <small>Источник: {aiDraft ? script.model || 'настроенная модель' : 'локальный шаблон'}{script.duration_ms != null ? ` · ${Math.round(script.duration_ms / 1000)} с` : ''}{script.input_tokens != null && script.output_tokens != null ? ` · ${script.input_tokens + script.output_tokens} токенов` : ''}</small>}
-          {script ? <button type="button" disabled={busy || reviewed || script.stale} onClick={approve}>{reviewed ? 'Подтверждено сотрудником' : 'Проверил текст и подтверждаю'}</button> : <label className="admin-script-review"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)}/> Текст проверен сотрудником</label>}
-          <button type="button" disabled={!canUse} onClick={copy}>Скопировать проверенный текст</button>
+  const book = async () => {
+    if (!canBook || !slot || !step || !consent || !confirming || invalid || busyRef.current) return
+    busyRef.current=true
+    setBusy(true)
+    setError('')
+    try {
+      await post(`/routes/${route.id}/contact/`, {
+        outcome:'slot_agreed', step_id:step.id, slot_id:slot.id, slot_revision:slot.revision, confirmed:true, context_hash:route.communication_context_hash,
+      },{'Idempotency-Key':idempotencyKey})
+      onSaved()
+      close()
+    } catch (reason) {
+      // A response can be lost after the server commits both records.
+      try {
+        const current = await api<{steps:{id:number;appointments:{status:string;slot:{id:number}}[]}[]}>(`/admin/routes/${route.id}/`)
+        if (current.steps.find(item=>item.id===step.id)?.appointments.some(a=>a.slot.id===slot.id && a.status==='scheduled')) {
+          setInvalid(true)
+          setNotice('На выбранное время уже есть запись. Откройте карточку заново и проверьте историю контактов.')
+        }
+      } catch { /* Keep the same key on retry. */ }
+      setError((reason as Error).message)
+      setReviewed(false)
+      setSlot(null)
+      setConfirming(false)
+      setConsent(false)
+      setReload(v=>v+1)
+    } finally {setBusy(false);busyRef.current=false}
+  }
+  const requestTask = async () => {
+    if (!step || busyRef.current || taskCreated) return
+    setBusy(true)
+    busyRef.current=true
+    setError('')
+    try {
+      await post('/steps/'+step.id+'/no-slot/')
+      setTaskCreated(true)
+    } catch(reason) { setError((reason as Error).message);setReload(v=>v+1) }
+    finally {setBusy(false);busyRef.current=false}
+  }
+  const cancel = () => {
+    if (busyRef.current) return
+    if (confirming) {setConfirming(false);setConsent(false);return}
+    if (taskCreated || invalid) onSaved()
+    close()
+  }
+  const locked = busy || confirming || invalid
+  return <dialog ref={dialog} className="desk-call" aria-label="Результат контакта" onCancel={event=>{event.preventDefault();cancel()}}>
+    <div className="call-row call-header">
+      <div><h2>{route.patient_name}</h2><p>{route.patient_code} · {route.contact?.phone || 'Телефон не указан'}</p></div>
+      <button type="button" aria-label="Закрыть" className="desk-control" disabled={busy} onClick={cancel}><X/></button>
+    </div>
+    {error && <p className="admin-alert" role="alert">{error}</p>}
+    {invalid && <p className="admin-alert" role="alert">{notice}</p>}
+    {taskCreated && <p role="status">Задача подбора времени открыта. Итог звонка сохраняется отдельно.</p>}
+    <div className="call-grid">
+      <section className="admin-script call-panel">
+        <div className="call-row">
+          <h3 aria-label={aiDraft?'Сценарий GigaChat':'Организационный шаблон звонка'}><MessagesSquare/>Разговор</h3>
+          <span className="admin-chip">{aiDraft?'Черновик GigaChat':'Шаблон'}</span>
         </div>
-        {selected && <div className="admin-call-followup"><strong>Следующее действие сотрудника</strong><p>{guidance?.action || selected[2]}</p><small>{summary ? 'Резюме по выбранному ответу · ' + summary : 'Служебная подсказка для сотрудника.'}</small></div>}
-        {aiAvailable ? <button type="button" className="admin-outline admin-generate-button" disabled={busy || loadingSaved || !canGenerate || !!script && !script.stale} onClick={generate}>{busy ? 'Формируем сценарий…' : aiResponses.has(responseCode) ? 'Сформировать продолжение с ИИ' : 'Сформировать сценарий с ИИ'}</button> : <p className="admin-call-notice">ИИ-сценарии пока доступны только в изолированном синтетическом демо. Используйте организационный шаблон.</p>}
-      </> : <p className="admin-call-locked">Сценарий и сведения о посещении откроются после подтверждения личности.</p>}
-      <form onSubmit={save}>
-        {responseCode === 'callback' && <label>Когда перезвонить<input required type="datetime-local" value={callbackAt} onChange={(event) => setCallbackAt(event.target.value)}/></label>}
-        {error && <p className="admin-alert" role="alert">{error}</p>}
-        <div className="admin-modal-actions"><button className="admin-primary" disabled={busy || (responseCode !== 'no_answer' && !identityConfirmed)}>{busy ? 'Сохраняем…' : 'Сохранить результат'}</button><button type="button" onClick={close}>Отмена</button></div>
-      </form>
-    </section>
-  </div>
+        {!!contacts.length && <details className="call-muted">
+          <summary><History size={16}/> Последний контакт · {contacts[0].outcome_label}</summary>
+          {contacts.slice(0,3).map(c=><p key={c.id}>{new Date(c.created_at).toLocaleDateString('ru-RU')} · {c.summary || c.outcome_label}</p>)}
+        </details>}
+        <p className="call-lead">{greeting}</p>
+        {responseCode!=='no_answer' && <p className="call-lead">{responseCode==='reached'?prompt:base}</p>}
+        <h4>Что ответил пациент?</h4>
+        <div className="call-answers">{suggestions.map(([code,label,Icon])=>
+          <button type="button" disabled={locked} key={code} aria-pressed={answer===code} onClick={()=>choose(code)}><Icon size={17}/>{label}</button>)}</div>
+        <select disabled={locked} aria-label="Результат разговора" value={suggestions.some(([code])=>code===answer)?'':answer} onChange={event=>choose(event.target.value)}>
+          <option value="" disabled>Другой ответ или не дозвонились</option>
+          {responses.filter(([code])=>!suggestions.some(([quick])=>quick===code)).map(([code,label])=><option key={code} value={code}>{label}</option>)}
+        </select>
+        {(continuation || responseCode!=='reached') && <div className="call-quote" aria-live="polite">
+          <b>{continuation?'Предложите время · Шаблон':prompt?'Что сказать дальше':'Итог'}</b>
+          <p>{continuation || prompt || selected?.[1]}</p>
+        </div>}
+        {aiDraft && !slot && <details open={expandedReview} onToggle={event=>setExpandedReview(event.currentTarget.open)}>
+          <summary>Полный сценарий для проверки</summary>
+          <p>{script.full_text}</p>
+        </details>}
+        <div className="call-row call-review">
+          {script && !continuation ? <button type="button" className="desk-control" disabled={locked || reviewed || script.stale || (aiDraft && !expandedReview)} onClick={approve}>{reviewed?'Подтверждено сотрудником':'Проверил текст и подтверждаю'}</button> :
+            <label><input type="checkbox" disabled={locked || !prompt || loadingSaved} checked={reviewed} onChange={event=>setReviewed(event.target.checked)}/> Текст проверен сотрудником</label>}
+          <button type="button" disabled={!canUse || confirming} onClick={copy} aria-label="Скопировать проверенный текст">{copied?'Скопировано':'Скопировать'}</button>
+        </div>
+        {aiAvailable && canGenerate && !slot && <button type="button" className="desk-control" disabled={locked || loadingSaved || !!script && !script.stale} onClick={generate}>{loadingSaved?'Загружаем сценарий…':busy?'Обработка…':aiResponses.has(responseCode)?'Сформировать продолжение с ИИ':'Сформировать сценарий с ИИ'}</button>}
+        {notice && !invalid && <p className="call-muted" role="status">{notice}</p>}
+        {script && <details className="call-muted"><summary>Подробности сценария</summary>{aiDraft?script.model:'Локальный шаблон'} {script.duration_ms!=null && ' · '+Math.round(script.duration_ms/1000)+' с'} {script.input_tokens!=null && script.output_tokens!=null && ' · '+(script.input_tokens+script.output_tokens)+' токенов'} {script.error_code}</details>}
+      </section>
+      <section className="call-panel call-next">
+        {confirming && slot && step ? <>
+          <h3>Проверьте запись</h3><p>{step.service_name}</p>
+          <div className="call-quote"><b>{slotDate(slot)} · {clinicTime(slot.starts_at)}</b><p>{slot.specialist_name}<br/>{slot.facility_name}</p></div>
+          <label><input type="checkbox" disabled={busy} checked={consent} onChange={e=>setConsent(e.target.checked)}/> Пациент согласовал дату и время</label>
+          <p className="call-muted">В истории сохранятся запись и результат «Время согласовано».</p>
+          <button type="button" className="admin-primary" disabled={busy || !consent} onClick={book}>Подтвердить запись</button>
+          <button type="button" className="desk-control" disabled={busy} onClick={cancel}>Назад к подбору</button>
+        </> : null}
+        {canBook && step && !invalid ? <div className="call-time-pane" hidden={confirming}><CallTimes step={step} selected={slot} busy={busy} reload={reload}
+          select={s=>{setSlot(s);setReviewed(false);setCopied(false);setConsent(false)}} requestTask={requestTask}
+          callback={()=>choose('callback')} confirm={()=>{setConfirming(true);setConsent(false)}}/></div> :
+          <><h3>Следующее действие</h3>
+          <p>{guidance?.action || selected?.[2]}</p>
+          {summary && <div className="call-quote"><b>Итог разговора</b><p>{summary}</p></div>}
+          {responseCode==='reschedule_requested' && <small>Действующую запись можно перенести во вкладке «Записи» после сохранения контакта.</small>}
+          </>}
+        {!confirming && <form onSubmit={save} className="call-end">
+          {responseCode==='callback' && <label>Когда перезвонить<input required type="datetime-local" value={callbackAt} onChange={event=>setCallbackAt(event.target.value)}/></label>}
+          {answer && canBook && !slot && <small>{summary || selected?.[1]}</small>}
+          <button type="submit" className={canBook?'desk-control':'admin-primary'} disabled={locked || !answer || !!slot}>{busy?'Сохраняем…':'Сохранить результат'}{canBook?' без записи':''}</button>
+        </form>}
+      </section>
+    </div>
+  </dialog>
 }

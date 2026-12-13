@@ -68,25 +68,24 @@ test.describe('MedMarshrut 2.1.1 browser readiness', () => {
     await expect(page.getByRole('heading', { name: /Добрый день/ })).toBeVisible()
   })
 
-  test('identity gate, reviewed template and adaptive reply remain usable at narrow and wide widths', async ({ page }, testInfo) => {
+  test('direct call opening, reviewed template and adaptive reply remain usable at narrow and wide widths', async ({ page }, testInfo) => {
     test.skip(!['mobile', 'desktop'].includes(testInfo.project.name), 'Representative widths only.')
     await login(page, username!)
     await openActivePatient(page)
     await page.getByRole('button', { name: 'Связаться с пациентом' }).click()
     const dialog = page.getByRole('dialog', { name: 'Результат контакта' })
-    await expect(dialog.getByText('Сценарий и сведения о посещении откроются после подтверждения личности.')).toBeVisible()
-    await expect(dialog.locator('.admin-script')).toHaveCount(0)
+    await expect(dialog.locator('.admin-script')).toBeVisible()
     await expect(dialog.getByRole('button', { name: 'Сохранить результат' })).toBeDisabled()
-    await dialog.getByLabel('Личность подтверждена').check()
-    await dialog.getByLabel('Результат разговора').selectOption('no_suitable_time')
+    await expect(dialog.getByLabel('Личность подтверждена')).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Другое время', exact:true }).click()
     await expect(dialog.getByRole('heading', { name: 'Организационный шаблон звонка' })).toBeVisible()
-    await expect(dialog.locator('.admin-script')).toContainText('Я проверю доступные варианты')
+    await expect(dialog.locator('.admin-script')).toContainText('Я проверю расписание')
     await expect(dialog.getByRole('button', { name: 'Скопировать проверенный текст' })).toBeDisabled()
     await dialog.getByLabel('Текст проверен сотрудником').check()
     await expect(dialog.getByRole('button', { name: 'Скопировать проверенный текст' })).toBeEnabled()
-    await dialog.getByLabel('Личность подтверждена').uncheck()
-    await expect(dialog.locator('.admin-script')).toHaveCount(0)
-    await expect(dialog.getByRole('button', { name: 'Сохранить результат' })).toBeDisabled()
+    await dialog.getByRole('button', { name:'Вопрос врачу' }).click()
+    await expect(dialog.getByRole('button', { name:'Скопировать проверенный текст' })).toBeDisabled()
+    await expect(dialog.locator('.call-slots')).toHaveCount(0)
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
     expect(overflow).toBe(false)
   })
@@ -95,11 +94,11 @@ test.describe('MedMarshrut 2.1.1 browser readiness', () => {
     test.skip(!mutate || testInfo.project.name !== 'desktop', 'Mutation check uses a fresh isolated synthetic database.')
     await login(page, username!)
     const routes = await (await page.request.get('/api/admin/routes/')).json() as Array<{
-      id: number; patient_id: number; status: string; next_step?: { id: number } | null
+      id: number; patient_id: number; status: string; next_step?: { id: number; status?: string } | null
     }>
     let selected: { route: (typeof routes)[number]; slotId: number } | null = null
     for (const route of routes) {
-      if (route.status !== 'active' || !route.next_step) continue
+      if (route.status !== 'active' || !route.next_step || route.next_step.status === 'scheduled') continue
       const slotsResponse = await page.request.get(`/api/admin/schedule/?step=${route.next_step.id}&available=1`)
       if (slotsResponse.status() !== 200) continue
       const slots = await slotsResponse.json() as Array<{ id: number }>
@@ -112,9 +111,9 @@ test.describe('MedMarshrut 2.1.1 browser readiness', () => {
     await shot(page, '01-patient-before-contact')
     await page.getByRole('button', { name: 'Связаться с пациентом' }).click()
     const dialog = page.getByRole('dialog', { name: 'Результат контакта' })
-    await shot(page, '02-identity-gate')
-    await dialog.getByLabel('Личность подтверждена').check()
-    await dialog.getByLabel('Результат разговора').selectOption('no_suitable_time')
+    await shot(page, '02-call-opening')
+    await expect(dialog.getByLabel('Личность подтверждена')).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Другое время', exact:true }).click()
     await shot(page, '03-adaptive-continuation')
     await dialog.getByRole('button', { name: 'Сохранить результат' }).click()
     await expect(dialog).toHaveCount(0)
@@ -166,11 +165,12 @@ test('a saved GigaChat script is read from the server without a new provider req
   await expect(page.getByRole('button', { name: 'Связаться с пациентом' })).toBeVisible()
   await page.getByRole('button', { name: 'Связаться с пациентом' }).click()
   const dialog = page.getByRole('dialog', { name: 'Результат контакта' })
-  await expect(dialog.getByRole('heading', { name: 'Сценарий GigaChat' })).toHaveCount(0)
-  await dialog.getByLabel('Личность подтверждена').check()
+  await expect(dialog.getByLabel('Личность подтверждена')).toHaveCount(0)
   await expect(dialog.getByRole('heading', { name: 'Сценарий GigaChat' })).toBeVisible()
   await expect(dialog).toContainText('Показан ранее сохранённый результат ИИ')
-  await expect(dialog.locator('.admin-script > p').first()).toContainText(saved.full_text.slice(0, 25))
+  await expect(dialog.locator('.admin-script > p').first()).toContainText('Вам удобно сейчас говорить?')
+  await dialog.getByText('Полный сценарий для проверки').click()
+  await expect(dialog.locator('details[open]')).toContainText(saved.full_text.slice(0, 25))
   await shot(page, '06-real-ai-s1')
   await dialog.evaluate((element) => { element.scrollTop = element.scrollHeight })
   await shot(page, '07-real-ai-s1-metadata')

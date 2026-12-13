@@ -1,0 +1,283 @@
+.admin-shell.desk {
+  font: 14px/1.45 "Golos Text Variable", "Golos Text", Arial, sans-serif;
+  --admin-green: #226a50;
+  --admin-muted: #60746e;
+  --admin-line: #dfe7e2;
+  --admin-ink: #182d29;
+  background: #f4f7f5;
+}
+.desk :is(button,a,select,input) { transition: background-color .15s, border-color .15s, box-shadow .15s }
+.desk button { color:inherit }
+.desk .admin-navigation a.active { background:#305746; box-shadow:inset 3px 0 #92c7a6 }
+.desk .admin-topbar { min-height:62px }
+.desk .admin-topbar strong { font-size:15px; font-weight:500; color:#50675e }
+.desk .admin-heading { margin-bottom:18px }
+.desk h1,.desk h2 { font-weight:620; letter-spacing:-.03em }
+.desk .admin-heading h1 { margin:0 }
+.desk .admin-panel { box-shadow:0 2px 6px #162e2904 }
+.desk .admin-chip { font-size:13px; font-weight:500; border-radius:8px }
+.desk .admin-chip.critical { background:#ffede9; color:#a03c32 }
+.desk .admin-primary { font-weight:550; border-radius:10px }
+.desk :is(input:not([type=checkbox]),select),.desk-control,.desk-select,.desk-search,.desk-day {
+  min-height:42px; border:1px solid #d5e0da; border-radius:10px; padding:0 12px;
+  background:white; color:var(--admin-ink); min-width:0; font-weight:470;
+}
+.desk input[type=checkbox] { width:17px; height:17px; accent-color:var(--admin-green); flex:none }
+.desk :is(input:not([type=checkbox]),select):focus-visible,.desk-search:focus-within,.desk-select:focus-within,.desk-control[aria-expanded=true] {
+  outline:0; box-shadow:0 0 0 3px #d4eee1; border-color:#619d80;
+}
+.desk select { cursor:pointer; max-width:100%; text-overflow:ellipsis }
+.desk-control,.desk-select,.desk-search,.desk-day,.desk-day button,.desk-chips button,.desk-switch,.desk-name,.desk-month,.desk-toolbar,.desk-chips,.call-row,.call-panel h3 {
+  display:flex; align-items:center; gap:9px;
+}
+.desk .desk-control,.desk-select { justify-content:center; font-weight:500; white-space:nowrap }
+.desk-control:hover,.desk-select:hover,.desk select:hover { border-color:#70a68b }
+.desk-select,.desk-anchor { position:relative }
+.desk-select svg,.desk-search svg,.desk-control svg,.desk-day svg { color:#597469; flex:none }
+.desk .desk-select select {
+  position:absolute; inset:0; width:100%; height:100%; min-height:0; appearance:none; padding:0;
+  background:transparent; color:transparent; border:0; outline:0; box-shadow:none;
+}
+.desk select option,.desk select optgroup { color:var(--admin-ink); background:white }
+@supports (appearance:base-select) {
+  .desk select,.desk .desk-select select,.desk select::picker(select) { appearance:base-select }
+  .desk select { align-items:center; justify-content:space-between }
+  .desk .desk-select select::picker-icon { display:none }
+  .desk select::picker-icon { color:#597469; font-size:12px }
+  .desk select::picker(select) {
+    background:white; color:var(--admin-ink); border:1px solid #d7e3dc; box-shadow:0 14px 36px #12382721;
+    border-radius:14px; padding:6px; margin-block:6px; min-width:min(230px,88vw); max-width:92vw;
+    max-height: min(390px,58vh); overflow:auto; font: 14px/1.4 "Golos Text Variable","Golos Text",Arial,sans-serif;
+  }
+  .desk select option { padding:10px 12px; min-height:41px; border-radius:8px; gap:10px; font-weight:450; white-space:normal; overflow-wrap:anywhere }
+  .desk select option:checked { background:#e9f4ed; color:var(--admin-green); font-weight:560 }
+  .desk select option::checkmark { order:1; margin-inline-start:auto; color:var(--admin-green) }
+  .desk select option:hover,.desk select option:focus { background:#eff5f1; outline:1px solid #c8dfd0 }
+  .desk select option:disabled { color:var(--admin-muted) }
+}
+.desk .admin-registry { padding:0 }
+.desk-toolbar,.desk .admin-filters { padding:16px; flex-wrap:wrap }
+.desk-search { flex:1 1 190px; min-width:min(195px,100%); padding:0 11px }
+.desk .desk-search input { padding:0; flex:1; border:none; min-height:38px; width:100%; font-weight:400 }
+.desk .desk-search input:focus-visible { box-shadow:none }
+.desk-search kbd { padding:1px 6px; border:1px solid var(--admin-line); color:var(--admin-muted); font:12px "Golos Text Variable","Golos Text",Arial; border-radius:5px }
+.desk-chips { flex-wrap:wrap; padding:0 16px 14px }
+.desk-chips button { background:var(--admin-pale); color:var(--admin-green); padding:6px 10px; border-radius:8px; font-size:13px }
+.desk-chips button:last-child { background:transparent }
+.desk-chips button:hover { background:#dcece1 }
+.desk-pop { position:absolute; z-index:12; top:calc(100% + 6px); background:white; border:1px solid #d7e3dc; border-radius:15px; padding:15px; box-shadow:0 14px 36px #12382721 }
+.desk-extra { width:264px; right:0; display:grid; gap:14px }
+.desk-extra label { display:grid; gap:6px; min-width:0; color:var(--admin-muted); font-size:13px }
+.desk-extra select { width:100%; font-size:14px }
+.desk-stats,.desk-week { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; margin-bottom:18px }
+.desk-stats button,.desk-week button {
+  padding:15px 13px; display:flex; gap:12px; background:white; align-items:center;
+  text-align:left; border:1px solid var(--admin-line); border-radius:14px;
+}
+.desk-stats button:hover,.desk-week button:hover,.desk-stats button[aria-pressed=true] { border-color:#71a88b; background:#f8fffb }
+.desk-stats small,.desk-week small { display:block; font-size:13px; font-weight:450; color:var(--admin-muted) }
+.desk-stats b { font-size:24px; font-weight:630; line-height:1.28 }
+.desk-symbol,.desk-avatar { display:grid; place-items:center; width:36px; height:36px; flex:none; background:#e7f2eb; color:#217151; border-radius:11px }
+.desk-symbol.high { background:#fff0eb; color:#b84631 }
+.desk-symbol.medium { background:#fff3dd; color:#94620f }
+.desk-symbol.none { background:#eff2f4; color:#506572 }
+.desk-avatar { border-radius:50%; font-weight:600; font-size:13px }
+.desk-avatar.color-1 { background:#e5edf3; color:#466383 }
+.desk-avatar.color-2 { background:#f7ecdb; color:#886334 }
+.desk-avatar.color-3 { background:#efeaf7; color:#6b5c8c }
+.desk-avatar.color-4 { background:#f6e8e4; color:#985546 }
+.desk .admin-table-wrap th { background:#f6f9f7; border-block:1px solid #e8edea; color:#5a6f66; font-size:13px; font-weight:500 }
+.desk .admin-table-wrap td { font-size:14px; padding:11px 9px }
+.desk .admin-table-wrap td b { font-weight:550 }
+.desk .admin-table-wrap small { font-size:13px; margin-top:1px }
+.desk .admin-table-wrap tbody tr { cursor:pointer }
+.desk .admin-table-wrap tbody tr:hover { background:#f6faf7 }
+.desk .admin-table-wrap .admin-outline { border:none; min-width:32px; padding:6px; color:#60746e }
+.desk .admin-pagination { padding:12px 17px; margin-top:0 }
+.desk .admin-pagination button:hover:not(:disabled) { background:var(--admin-pale) }
+.desk .admin-contact-preferences form button.admin-primary { width:fit-content; justify-self:end }
+.desk .admin-contact-preferences form label { font-weight:500 }
+.desk .admin-contact-preferences :is(input,select) { font-size:14px }
+.desk .admin-form label { font-weight:520 }
+.desk .admin-state[role=status] { background:linear-gradient(90deg,#f3f7f4,#fff,#f3f7f4); background-size:200%; animation:desk-loading 1.4s linear infinite }
+@keyframes desk-loading { to { background-position:200% 0 } }
+.desk-week { grid-template-columns:repeat(7,minmax(0,1fr)); gap:9px }
+.desk-week button { flex-direction:column; gap:3px; justify-content:center; padding:12px 0; font-weight:580; font-size:16px }
+.desk-week button[aria-pressed=true],.desk-grid button[aria-pressed=true] { background:var(--admin-green); color:white; border-color:var(--admin-green) }
+.desk-week button[aria-pressed=true] small { color:#dcf6e7 }
+.desk-switch { border-radius:10px; background:#e8eeea; padding:4px; gap:2px }
+.desk-switch button { padding:8px 14px; font-weight:500; color:var(--admin-muted); border-radius:7px }
+.desk-switch [aria-pressed=true] { background:white; color:var(--admin-green); box-shadow:0 1px 4px #1a3e2914 }
+.desk-day { padding:3px; gap:0 }
+.desk-day button,.desk-month button { padding:6px; border-radius:8px; min-height:34px }
+.desk-day button:hover,.desk-day .desk-date[aria-expanded=true] { background:var(--admin-pale); color:var(--admin-green) }
+.desk-day svg { width:17px; height:17px }
+.desk-calendar { left:0; width:min(322px,90vw); padding:12px }
+.desk-month { justify-content:space-between }
+.desk-month b { font-size:16px; text-transform:capitalize }
+.desk-grid { display:grid; grid-template-columns:repeat(7,1fr); gap:3px; margin:9px 0; text-align:center }
+.desk-grid span { color:var(--admin-muted); font-size:12px; padding-block:5px }
+.desk-grid button { justify-content:center; position:relative }
+.desk-grid .dim { color:#899891 }
+.desk-grid .today:after { content:''; position:absolute; width:4px; height:4px; border-radius:50%; background:currentColor; bottom:2px }
+.desk-month:last-child { border-top:1px solid var(--admin-line); padding-top:6px; color:var(--admin-green); font-size:13px }
+.desk .admin-schedule-controls { justify-content:flex-start; flex-wrap:wrap; margin:0 }
+.desk .admin-schedule-toolbar { padding:15px 18px }
+.desk-slot { display:grid; grid-template-columns:76px 1.15fr 1fr 1fr auto; align-items:center; padding:16px 4px; gap:15px; border-bottom:1px solid var(--admin-line) }
+.desk-slot time { font-size:21px; font-weight:610; font-variant-numeric:tabular-nums }
+.desk-slot b { font-weight:540 }
+.desk-slot span { display:flex; align-items:center; gap:7px }
+.desk-slot svg { flex:none; color:var(--admin-muted) }
+.desk .admin-schedule-slots>small { color:var(--admin-muted); display:block; padding-top:12px }
+.desk .admin-schedule-day { padding-block:4px 14px }
+
+.desk-call {
+  width:min(1250px,96vw); max-width:none; max-height:96vh; overflow:auto;
+  margin:auto; padding:22px; border:0; border-radius:20px; background:#f4f7f5; color:var(--admin-ink);
+}
+.desk-call::backdrop { background:#0b211ba6 }
+.desk:has(.desk-call[open]) { isolation:isolate }
+body:has(.desk-call[open]) { overflow:hidden }
+.call-row { justify-content:space-between; flex-wrap:wrap }
+.call-header { padding:0 6px 16px }
+.call-header h2 { font-size:25px; margin:0 }
+.desk-call p { margin:0; white-space:pre-line }
+.call-header p,.call-muted,.call-panel small { color:var(--admin-muted); font-size:13px }
+.call-grid { display:grid; grid-template-columns:minmax(0,1.14fr) minmax(0,1fr); gap:18px }
+.desk-call .call-panel {
+  background:white; border:1px solid var(--admin-line); border-radius:16px; padding:22px;
+  min-width:0; display:flex; flex-direction:column; gap:14px; overflow-wrap:anywhere; margin:0;
+}
+.call-panel h3 { font-size:21px; font-weight:620; margin:0 }
+.call-panel h3 svg,.call-panel summary svg { color:var(--admin-green) }
+.call-panel summary { cursor:pointer }
+.call-panel summary svg { display:inline; margin-right:6px; vertical-align:middle }
+.call-panel .call-lead { font-size:18px; line-height:1.45; margin:0 }
+.call-panel h4 { border-top:1px solid var(--admin-line); padding-top:14px; font-size:16px; font-weight:600 }
+.call-answers { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px }
+.call-answers button,.call-slots button { display:flex; align-items:center; justify-content:center; gap:7px; padding:11px 3px; border-radius:10px; border:1px solid #d5e0da; font-weight:500 }
+.call-answers button svg { flex:none; color:var(--admin-green) }
+.call-answers button:hover,.call-slots button:hover { border-color:#619d80 }
+.call-answers button[aria-pressed=true] { background:var(--admin-green); color:white; border-color:var(--admin-green) }
+.call-answers button[aria-pressed=true] svg { color:white }
+.call-panel .call-quote { background:#eaf5ee; border-radius:12px; padding:15px 18px; font-size:17px }
+.call-quote b { display:block; font-size:14px; color:var(--admin-green); margin-bottom:5px }
+.call-panel label { display:flex; gap:8px; align-items:center; font-size:14px }
+.call-review { color:var(--admin-muted); font-size:13px }
+.call-review button,.call-expand { color:var(--admin-green); font-weight:550 }
+.call-filters { display:grid; grid-template-columns:1fr 1fr; gap:10px }
+.call-slots { display:grid; gap:8px; max-height:320px; overflow:auto; scrollbar-width:thin }
+.call-slots button { justify-content:flex-start; text-align:left; gap:14px; padding:11px 14px; min-height:67px }
+.call-slots button[aria-pressed=true] { background:#eff8f2; border-color:#297856; box-shadow:inset 0 0 0 1px #297856 }
+.call-slots span:first-child { flex:0 0 116px; border-right:1px solid var(--admin-line) }
+.call-slots span:first-child b { font-size:16px; font-weight:620 }
+.call-slots small { display:block; font-weight:400 }
+.call-slots span:last-child { margin-left:auto; border-radius:50%; width:22px; height:22px; display:grid; place-items:center; border:1px solid #b9cac2; flex:none }
+.call-slots [aria-pressed=true] span:last-child { color:white; background:var(--admin-green) }
+.call-expand { display:flex; gap:7px; align-items:center; justify-content:center }
+.call-end { margin-top:auto; padding-top:12px; border-top:1px solid var(--admin-line); display:grid; gap:10px }
+.call-end label { display:grid }
+.call-end label input { width:100% }
+@media(min-width:761px) {
+  .desk .admin-sidebar { width:222px; flex-basis:222px; padding-inline:12px }
+  .desk .admin-brand { padding-inline:5px; gap:9px }
+  .desk .admin-brand b { font-size:16px }
+  .desk .admin-brand .route-mark { width:30px }
+  .desk .admin-main { padding:20px 24px 28px }
+  .desk .admin-table-wrap :is(th,td):first-child { padding-left:18px }
+  .desk .admin-table-wrap :is(th,td):last-child { padding-right:14px }
+  .desk .admin-registry .admin-table-wrap .admin-outline { background:transparent }
+}
+@media(max-height:850px) and (min-width:1000px) {
+  .desk-call { padding:14px }
+  .call-header { padding-bottom:10px }
+  .desk-call .call-panel { padding:16px 19px; gap:10px }
+  .call-slots { max-height:269px }
+  .call-slots button { padding:7px 12px; min-height:58px }
+  .call-panel .call-lead { font-size:17px }
+  .call-header h2 { font-size:22px }
+  .call-panel .call-quote { padding:11px 14px }
+  .desk .admin-heading h1 { font-size:28px }
+  .desk .admin-heading { margin-bottom:14px }
+  .desk-week button { padding-block:8px }
+  .desk-slot { padding-block:12px }
+}
+@media(max-width:1340px) {
+  .desk-stats button { gap:7px; padding:11px 9px }
+  .desk-stats small { font-size:12px }
+  .desk-symbol { width:28px; height:28px }
+  .desk-stats { gap:8px }
+  .desk .admin-table-wrap td { font-size:13px }
+  .desk .admin-table-wrap th { padding:11px 7px }
+}
+@media(max-width:1160px) {
+  .desk-stats { grid-template-columns:repeat(auto-fit,minmax(140px,1fr)) }
+  .desk .admin-table-wrap td { padding:10px 6px }
+  .desk-toolbar { gap:7px }
+  .desk-avatar { display:none }
+  .desk-week button { font-size:13px }
+  .desk-week small { font-size:12px }
+  .call-answers { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .desk-slot { grid-template-columns:60px 1fr 1fr auto }
+  .desk-slot span:nth-child(4) { grid-column:2/4; grid-row:2 }
+}
+@media(max-width:940px) {
+  .call-grid { grid-template-columns:minmax(0,1fr) }
+  .desk-week { grid-template-columns:repeat(7,minmax(78px,1fr)); overflow:auto }
+  .desk-extra { position:fixed; inset:24% auto auto 50%; transform:translateX(-50%); box-shadow:0 0 0 100vmax #10282066 }
+}
+@media(max-width:760px) {
+  .desk .admin-heading-row { flex-wrap:wrap }
+  .desk-toolbar { padding:11px }
+  .desk .admin-pagination { flex-wrap:wrap }
+  .desk .admin-table-wrap td { padding:0 }
+  .desk .admin-table-wrap .admin-outline { width:100%; background:var(--admin-pale) }
+  .desk .admin-table-wrap .admin-outline:before { content:'Открыть' }
+  .desk-slot { grid-template-columns:1fr auto; gap:5px }
+  .desk-slot span:nth-child(4) { grid-column:1/3; grid-row:auto }
+  .desk-slot time { grid-column:1 }
+  .desk-slot b { grid-column:1/-1 }
+  .desk-slot .admin-chip { grid-row:1; grid-column:2 }
+  .desk .admin-schedule-controls label { display:grid; min-width:0 }
+  .desk .admin-schedule-controls select { width:100%; min-width:0 }
+  .desk-calendar { left:-12px }
+  .desk-stats { grid-template-columns:1fr 1fr }
+  .desk-call { padding:10px }
+  .desk-call .call-panel { padding:13px; gap:10px }
+  .call-header h2 { font-size:18px }
+  .call-answers button { font-size:12px }
+  .call-slots button { padding:8px; gap:8px }
+  .call-slots span:first-child { flex-basis:83px }
+  .desk .call-panel select { width:100% }
+  .desk-select { font-size:13px; padding:0 9px }
+  .desk .admin-heading-row h1 { font-size:23px }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .desk-pop,.desk-call[open] { animation:desk-in .16s ease-out }
+  @keyframes desk-in { from { opacity:0; translate:0 4px } }
+}
+@media(prefers-reduced-motion:reduce) {
+  .desk .admin-state[role=status] { animation:none }
+}
+
+.desk .admin-sidebar .admin-brand b { letter-spacing:-.4px }
+.desk .admin-navigation a { font-weight:500 }
+.desk .desk-select:has(option:checked:not(:first-child)) { background:#e9f4ed; border-color:#a6cbb6 }
+.desk .desk-priority { display:inline-flex; gap:5px; background:transparent; padding-inline:0 }
+.desk .desk-priority::before { content:''; width:7px; height:7px; border-radius:50%; background:currentColor }
+.desk .desk-priority.high,.desk .desk-priority.critical { color:#b84631 }
+.desk .desk-priority.low,.desk .desk-priority.normal { color:#226a50 }
+.desk .desk-calendar { z-index:21 }
+.desk .admin-schedule-controls select { min-width:min(220px,100%); max-width:295px }
+@media(min-width:1050px){.desk-calendar { left:86px }}
+@media(max-width:760px){.desk .admin-schedule-controls select { max-width:100% }}
+
+.desk select[aria-label="Приоритет"] option::before { content:""; width:7px; height:7px; background:#697e74; border-radius:50% }
+.desk select[aria-label="Приоритет"] option[value=high]::before { background:#bc4533 }
+.desk select[aria-label="Приоритет"] option[value=medium]::before { background:#c48321 }
+.desk select[aria-label="Приоритет"] option[value=low]::before { background:#33785b }
+.desk .admin-top-date { white-space:nowrap }
+.desk .admin-form input[type=date],.desk-call input[type=datetime-local] { font-variant-numeric:tabular-nums; color-scheme:light; font-weight:450 }
+.desk input::-webkit-calendar-picker-indicator { cursor:pointer; padding:6px; border-radius:6px; background-color:#eaf3ee }
+
+.call-time-pane:not([hidden]) { display:flex; flex-direction:column; gap:inherit; min-width:0 }

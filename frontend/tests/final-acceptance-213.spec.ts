@@ -53,8 +53,8 @@ test.describe('2.1.3 acceptance on isolated synthetic workspace', () => {
     for (const outcome of ['refused_visit', 'needs_doctor']) {
       await page.getByRole('button', { name: 'Связаться с пациентом' }).click()
       const dialog = page.getByRole('dialog', { name: 'Результат контакта' })
-      await dialog.getByLabel('Личность подтверждена').check()
-      await dialog.getByLabel('Результат разговора').selectOption(outcome)
+      await expect(dialog.getByLabel('Личность подтверждена')).toHaveCount(0)
+      await dialog.getByRole('button', {name:outcome==='refused_visit'?'Отказ от визита':'Вопрос врачу'}).click()
       await shot(page, `09-${outcome}`)
       await dialog.getByRole('button', { name: 'Сохранить результат' }).click()
       await expect(dialog).toHaveCount(0)

@@ -102,17 +102,19 @@ test.describe('front desk workspace 2.1', () => {
     expect(new Set(firstPageCodes).size).toBe(firstPageCodes.length)
     await registry.getByRole('button', { name: 'Далее' }).click()
     await expect(page).toHaveURL(/page=2/)
+    await expect(registry.locator('.admin-pagination b')).toHaveText(/^2 \//)
+    await expect(registry.locator('tbody tr').first()).toBeVisible()
     const secondPageCodes = await registry.locator('tbody tr td:first-child small').allTextContents()
     expect(secondPageCodes.some((code) => firstPageCodes.includes(code))).toBe(false)
     await registry.getByLabel('Сортировка').selectOption('deadline')
     await expect(page).toHaveURL(/sort=deadline/)
-    await registry.getByLabel('Приоритет').selectOption('high')
+    await registry.getByLabel('Приоритет', {exact:true}).selectOption('high')
     await expect(page).toHaveURL(/priority=high/)
     const filtered = await (await page.request.get('/api/admin/patients/?page=1&page_size=10&sort=deadline&priority=high')).json() as { results: Array<{ code: string; operational: { priority: { category: string } } }> }
     expect(filtered.results.length).toBeGreaterThan(0)
     expect(filtered.results.every((row) => row.operational.priority.category === 'high')).toBe(true)
     await expect.poll(() => registry.locator('tbody tr td:first-child small').allTextContents()).toEqual(filtered.results.map((row) => row.code))
-    await registry.getByLabel('Приоритет').selectOption('all')
+    await registry.getByLabel('Приоритет', {exact:true}).selectOption('all')
     await registry.getByPlaceholder('Поиск по ФИО или коду').fill('P001')
     await expect(page).toHaveURL(/search=P001/)
     await expect(registry.locator('tbody tr')).toHaveCount(1)
@@ -127,11 +129,14 @@ test.describe('front desk workspace 2.1', () => {
     await login(page)
     await visit(page, '/app/patients', 'Пациенты')
     const registry = page.locator('.admin-patients-registry')
+    await registry.getByRole('button', {name:'Фильтры'}).click()
     await registry.getByLabel('Статус маршрута').selectOption('active')
     await registry.getByLabel('Сортировка').selectOption('deadline')
     await registry.getByRole('button', { name: 'Далее' }).click()
     await expect(page).toHaveURL(/page=2/)
+    await expect(registry.locator('.admin-pagination b')).toHaveText(/^2 \//)
     const link = registry.getByRole('link', { name: 'Открыть' }).last()
+    await expect(link).toBeVisible()
     await link.scrollIntoViewIfNeeded()
     const beforeMetrics = await page.evaluate(() => ({ scrollY: window.scrollY, scrollHeight: document.documentElement.scrollHeight, viewport: window.innerHeight, rows: document.querySelectorAll('.admin-patients-registry tbody tr').length, state: history.state?.usr }))
     const before = beforeMetrics.scrollY
@@ -143,7 +148,7 @@ test.describe('front desk workspace 2.1', () => {
     await expect(page.locator('.admin-patient-header')).toBeVisible()
     await page.getByRole('button', { name: 'Назад к пациентам' }).click()
     await expect(page).toHaveURL(returnUrl)
-    await expect(registry.getByLabel('Статус маршрута')).toHaveValue('active')
+    await expect(registry.getByRole('button', {name:'Снять фильтр В работе'})).toBeVisible()
     await expect(registry.getByLabel('Сортировка')).toHaveValue('deadline')
     for (let attempt = 0; attempt < 20; attempt++) {
       if (await page.evaluate(() => window.scrollY) >= before - 80) break
@@ -250,7 +255,7 @@ test.describe('front desk workspace 2.1', () => {
 
     const routeResponse = await page.request.get('/api/admin/routes/')
     expect(routeResponse.status()).toBe(200)
-    const routes = await routeResponse.json() as Array<{ id: number; patient_id: number; status: string; next_step?: { id: number } | null }>
+    const routes = await routeResponse.json() as Array<{ id: number; patient_id: number; status: string; next_step?: { id: number; status?: string } | null }>
     const bookable = routes.find((route) => route.status === 'active' && route.next_step)
     expect(bookable, 'Synthetic workspace must contain an active route with a next step').toBeTruthy()
     await page.goto(`/app/patients/${bookable!.patient_id}?route=${bookable!.id}`)
@@ -265,10 +270,10 @@ test.describe('front desk workspace 2.1', () => {
     await page.goto(`/app/patients/${bookable!.patient_id}?route=${bookable!.id}`)
     await page.getByRole('button', { name: 'Связаться с пациентом' }).click()
     const contact = page.getByRole('dialog', { name: 'Результат контакта' })
-    await contact.getByLabel('Личность подтверждена').check()
+    await expect(contact.getByLabel('Личность подтверждена')).toHaveCount(0)
     await expect(contact.getByRole('heading', { name: 'Организационный шаблон звонка' })).toBeVisible()
     await shot(page, project, '09-call-assistant')
-    await contact.getByLabel('Результат разговора').selectOption('callback')
+    await contact.getByRole('button', { name: 'Перезвонить', exact:true }).click()
     await expect(contact.getByLabel('Когда перезвонить')).toBeVisible()
     await shot(page, project, '10-contact-result')
     await contact.getByRole('button', { name: 'Закрыть' }).click()
@@ -284,10 +289,10 @@ test.describe('front desk workspace 2.1', () => {
     await login(page)
     const response = await page.request.get('/api/admin/routes/')
     expect(response.status()).toBe(200)
-    const routes = await response.json() as Array<{ id: number; patient_id: number; status: string; next_step?: { id: number } | null }>
+    const routes = await response.json() as Array<{ id: number; patient_id: number; status: string; next_step?: { id: number; status?: string } | null }>
     let selected: { route: (typeof routes)[number]; slotId: number } | null = null
     for (const route of routes) {
-      if (route.status !== 'active' || !route.next_step) continue
+      if (route.status !== 'active' || !route.next_step || route.next_step.status === 'scheduled') continue
       const slotsResponse = await page.request.get(`/api/admin/schedule/?step=${route.next_step.id}&available=1`)
       if (slotsResponse.status() !== 200) continue
       const slots = await slotsResponse.json() as Array<{ id: number }>
@@ -300,8 +305,8 @@ test.describe('front desk workspace 2.1', () => {
 
     await page.getByRole('button', { name: 'Связаться с пациентом' }).click()
     let dialog = page.getByRole('dialog', { name: 'Результат контакта' })
-    await dialog.getByLabel('Личность подтверждена').check()
-    await dialog.getByLabel('Результат разговора').selectOption('callback')
+    await expect(dialog.getByLabel('Личность подтверждена')).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Перезвонить', exact:true }).click()
     const callbackAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16)
     await dialog.getByLabel('Когда перезвонить').fill(callbackAt)
     await dialog.getByRole('button', { name: 'Сохранить результат' }).click()
@@ -312,8 +317,8 @@ test.describe('front desk workspace 2.1', () => {
 
     await page.getByRole('button', { name: 'Связаться с пациентом' }).click()
     dialog = page.getByRole('dialog', { name: 'Результат контакта' })
-    await dialog.getByLabel('Личность подтверждена').check()
-    await dialog.getByLabel('Результат разговора').selectOption('needs_doctor')
+    await expect(dialog.getByLabel('Личность подтверждена')).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Вопрос врачу', exact:true }).click()
     await dialog.getByRole('button', { name: 'Сохранить результат' }).click()
     await expect(dialog).toHaveCount(0)
     detail = await (await page.request.get(`/api/admin/routes/${route.id}/`)).json()

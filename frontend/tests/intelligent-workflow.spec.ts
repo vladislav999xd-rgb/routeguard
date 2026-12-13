@@ -25,7 +25,7 @@ async function screenshot(page: Page, name: string, project: string) {
 test.describe('intelligent organisational workflow', () => {
   test.skip(!username || !password, 'Set isolated synthetic workspace credentials.')
 
-  test('contact details, identity gate, response continuation and reconciliation are visible', async ({ page }, testInfo) => {
+  test('contact details, neutral opening, response continuation and reconciliation are visible', async ({ page }, testInfo) => {
     await login(page, username!)
     const routes = await (await page.request.get('/api/admin/routes/')).json() as Array<{id: number; patient_id: number; status: string}>
     const route = routes.find((row) => row.status === 'active')
@@ -39,11 +39,10 @@ test.describe('intelligent organisational workflow', () => {
     await page.getByRole('button', { name: 'Маршрут', exact: true }).click()
     await page.getByRole('button', { name: 'Связаться с пациентом' }).click()
     const dialog = page.getByRole('dialog', { name: 'Результат контакта' })
-    await expect(dialog.getByRole('heading', { name: 'Организационный шаблон звонка' })).toHaveCount(0)
-    await screenshot(page, 'identity-gate', testInfo.project.name)
-    await dialog.getByLabel('Личность подтверждена').check()
+    await screenshot(page, 'call-opening', testInfo.project.name)
+    await expect(dialog.getByLabel('Личность подтверждена')).toHaveCount(0)
     await expect(dialog.getByRole('heading', { name: 'Организационный шаблон звонка' })).toBeVisible()
-    await dialog.getByLabel('Результат разговора').selectOption('already_booked')
+    await dialog.getByRole('button', { name: 'Уже записан', exact:true }).click()
     await expect(dialog).toContainText('проверю сведения о записи')
     await screenshot(page, 'response-continuation', testInfo.project.name)
     await dialog.getByRole('button', { name: 'Закрыть' }).click()
