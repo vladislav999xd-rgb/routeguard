@@ -75,7 +75,6 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
   const [taskCreated,setTaskCreated] = useState(false)
   const [answer,setAnswer] = useState('')
   const [copied,setCopied] = useState(false)
-  const [expandedReview,setExpandedReview] = useState(false)
   const responseCode = answer || 'reached'
   const [callbackAt, setCallbackAt] = useState('')
   const [script, setScript] = useState<Script | null>(null)
@@ -158,7 +157,6 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
     try {
       const request = aiResponses.has(responseCode) ? { response_code: responseCode } : {}
       const result = await post<Script>(`/admin/routes/${route.id}/communication-script/`, request)
-      setExpandedReview(false)
       setScript(result)
       if (result.source === 'template') setNotice('Показан резервный организационный шаблон. Ответ модели не использован.')
       if (result.stale) setNotice('Сценарий уже устарел. Обновите маршрут перед использованием.')
@@ -205,12 +203,14 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
     : reason+' '+(lastOutcome==='no_suitable_time'
       ? 'В прошлый раз мы не смогли подобрать время. Посмотрим другие варианты?'
       : 'Подобрать удобное время?')
-  const prompt = aiDraft ? script.questions?.join(' ') || script.full_text : responseCode === 'reached' ? base : spokenContinuations[responseCode]
+  // The archived opening may contain a legacy identity prompt.
+  const prompt = aiDraft
+    ? [...(script.questions ?? []), script.offer, script.closing].filter(Boolean).join('\n\n')
+    : responseCode === 'reached' ? base : spokenContinuations[responseCode]
   const continuation = slot ? 'Есть время '+slotDate(slot)+' в '+clinicTime(slot.starts_at)+(slot.facility_name?' в филиале «'+slot.facility_name+'»':'')+'. Вам подойдёт?' : ''
-  const displayedText = [responseCode==='reached'?greeting:'',continuation || prompt].filter(Boolean).join('\n\n')
-  const canUse = reviewed && !!prompt && !script?.stale && !invalid && !busy && !loadingSaved
+  const displayedText = [!continuation && responseCode==='reached'?greeting:'',continuation || prompt].filter(Boolean).join('\n\n')
+  const canUse = reviewed && !!displayedText && !script?.stale && !invalid && !busy && !loadingSaved
   const choose = (code:string) => {
-    setExpandedReview(false)
     setAnswer(code)
     setSlot(null)
     setConsent(false)
@@ -302,15 +302,14 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
     <div className="call-grid">
       <section className="admin-script call-panel">
         <div className="call-row">
-          <h3 aria-label={aiDraft?'Сценарий GigaChat':'Организационный шаблон звонка'}><MessagesSquare/>Разговор</h3>
-          <span className="admin-chip">{aiDraft?'Черновик GigaChat':'Шаблон'}</span>
+          <h3 aria-label={aiDraft && !continuation?'Сценарий GigaChat':'Организационный шаблон звонка'}><MessagesSquare/>Разговор</h3>
+          <span className="admin-chip">{aiDraft && !continuation?'Черновик GigaChat':'Шаблон'}</span>
         </div>
         {!!contacts.length && <details className="call-muted">
           <summary><History size={16}/> Последний контакт · {contacts[0].outcome_label}</summary>
           {contacts.slice(0,3).map(c=><p key={c.id}>{new Date(c.created_at).toLocaleDateString('ru-RU')} · {c.summary || c.outcome_label}</p>)}
         </details>}
-        <p className="call-lead">{greeting}</p>
-        {responseCode!=='no_answer' && <p className="call-lead">{responseCode==='reached'?prompt:base}</p>}
+        {displayedText && <p className={continuation ? 'call-quote' : 'call-lead'}>{displayedText}</p>}
         <h4>Что ответил пациент?</h4>
         <div className="call-answers">{suggestions.map(([code,label,Icon])=>
           <button type="button" disabled={locked} key={code} aria-pressed={answer===code} onClick={()=>choose(code)}><Icon size={17}/>{label}</button>)}</div>
@@ -318,17 +317,9 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
           <option value="" disabled>Другой ответ или не дозвонились</option>
           {responses.filter(([code])=>!suggestions.some(([quick])=>quick===code)).map(([code,label])=><option key={code} value={code}>{label}</option>)}
         </select>
-        {(continuation || responseCode!=='reached') && <div className="call-quote" aria-live="polite">
-          <b>{continuation?'Предложите время · Шаблон':prompt?'Что сказать дальше':'Итог'}</b>
-          <p>{continuation || prompt || selected?.[1]}</p>
-        </div>}
-        {aiDraft && !slot && <details open={expandedReview} onToggle={event=>setExpandedReview(event.currentTarget.open)}>
-          <summary>Полный сценарий для проверки</summary>
-          <p>{script.full_text}</p>
-        </details>}
         <div className="call-row call-review">
-          {script && !continuation ? <button type="button" className="desk-control" disabled={locked || reviewed || script.stale || (aiDraft && !expandedReview)} onClick={approve}>{reviewed?'Подтверждено сотрудником':'Проверил текст и подтверждаю'}</button> :
-            <label><input type="checkbox" disabled={locked || !prompt || loadingSaved} checked={reviewed} onChange={event=>setReviewed(event.target.checked)}/> Текст проверен сотрудником</label>}
+          {script && !continuation ? <button type="button" className="desk-control" disabled={locked || reviewed || script.stale} onClick={approve}>{reviewed?'Подтверждено сотрудником':'Проверил текст и подтверждаю'}</button> :
+            <label><input type="checkbox" disabled={locked || !displayedText || loadingSaved} checked={reviewed} onChange={event=>setReviewed(event.target.checked)}/> Текст проверен сотрудником</label>}
           <button type="button" disabled={!canUse || confirming} onClick={copy} aria-label="Скопировать проверенный текст">{copied?'Скопировано':'Скопировать'}</button>
         </div>
         {aiAvailable && canGenerate && !slot && <button type="button" className="desk-control" disabled={locked || loadingSaved || !!script && !script.stale} onClick={generate}>{loadingSaved?'Загружаем сценарий…':busy?'Обработка…':aiResponses.has(responseCode)?'Сформировать продолжение с ИИ':'Сформировать сценарий с ИИ'}</button>}

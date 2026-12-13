@@ -38,6 +38,36 @@ test.describe('Desktop controls and call booking', () => {
     await expect(date).toBeFocused()
   })
 
+  test('one script is displayed, reviewed and copied without the legacy opening', async ({page, context}) => {
+    const rows = await (await page.request.get('/api/admin/routes/')).json()
+    const route = rows.find((row:{status:string}) => row.status === 'active')
+    const questions = ['Когда вам удобно прийти?']
+    const offer = 'Давайте проверим расписание.'
+    const closing = 'Спасибо за ответ.'
+    const opening = 'Помогите подтвердить вашу личность.'
+    const script = {id: 42, status:'validated', source:'provider_draft', context_hash:'test',
+      response_code:'', stale:false, opening, questions, offer, closing,
+      full_text:[opening,...questions,offer,closing].join('\n\n')}
+    await page.route('**/communication-script/**', req => req.fulfill({json:script}))
+    await page.route('**/communication-scripts/42/approve/', req => req.fulfill({json:{}}))
+    await context.grantPermissions(['clipboard-read','clipboard-write'])
+    await page.goto('/app/patients/'+route.patient_id+'?route='+route.id)
+    await page.getByRole('button',{name:'Связаться с пациентом'}).click()
+    const dialog = page.getByRole('dialog',{name:'Результат контакта'})
+    const text = ['Здравствуйте! Это администратор клиники. Вам удобно сейчас говорить?',...questions,offer,closing].join('\n\n')
+    await expect(dialog.locator('.call-lead')).toHaveText(text)
+    await expect(dialog).not.toContainText(opening)
+    expect((await dialog.textContent())?.split(questions[0])).toHaveLength(2)
+    const copy = dialog.getByRole('button',{name:'Скопировать проверенный текст'})
+    await expect(copy).toBeDisabled()
+    await dialog.getByText('Проверил текст и подтверждаю').click()
+    await copy.click()
+    await expect.poll(()=>page.evaluate(async ()=>(await navigator.clipboard.readText()).replace(/\r\n/g,'\n'))).toBe(text)
+    await dialog.getByRole('button',{name:'Другое время'}).click()
+    await expect(copy).toBeDisabled()
+    await expect(dialog).not.toContainText(questions[0])
+  })
+
   test('booking during a call requires consent and persists one contact and one appointment', async ({page},testInfo) => {
     test.skip(process.env.ADMIN21_MUTATIONS !== '1' || testInfo.project.name !== 'desktop', 'Isolated mutation only.')
     const routes = await (await page.request.get('/api/admin/routes/')).json()
