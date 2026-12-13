@@ -1,8 +1,10 @@
 from datetime import date, timedelta
+from unittest.mock import patch
 from django.test import TestCase
 from core.ai_monitor import monitor_route
 from core.models import Workspace, Patient, Study, Service, Route, RouteStep, Task, ContactResult
-from core.services import priority_info, save_contact
+from core.services import assign_route, audit, complete_step, executable_steps, priority_info, save_contact
+from core.exceptions import DomainError
 
 
 class MonitorLifecycleTests(TestCase):
@@ -18,6 +20,50 @@ class MonitorLifecycleTests(TestCase):
         result = priority_info(self.route)
         self.assertEqual(result["score"], 100)
         self.assertIn(self.step.title, result["reason"])
+
+    def test_persistent_clock_ignores_seed_date_and_demo_stays_frozen(self):
+        with patch("django.utils.timezone.localdate", return_value=date(2026, 12, 15)):
+            self.assertEqual(self.workspace.working_date, date(2026, 12, 4))
+            self.workspace.kind = Workspace.Kind.PERSISTENT
+            self.assertEqual(self.workspace.working_date, date(2026, 12, 15))
+            audit(self.workspace, self.route, "test_date", "Synthetic", "Test")
+            self.assertEqual(self.route.events.get().demo_date, self.workspace.working_date)
+
+    def test_parallel_reviews_with_identical_titles_resolve_independently(self):
+        other = RouteStep.objects.create(workspace=self.workspace, route=self.route, service=self.step.service,
+            sequence=2, title=self.step.title, due_date=self.step.due_date, predecessor_sequences=[])
+        events = monitor_route(self.workspace, self.route.pk)
+        self.assertEqual(len({event["task_id"] for event in events}), 2)
+        complete_step(self.workspace, other.pk, None)
+        self.assertEqual(self.route.tasks.get(status="open").pk, events[0]["task_id"])
+        self.assertEqual(monitor_route(self.workspace, self.route.pk), [])
+
+    def test_missing_proof_blocks_dependent_step_until_documented(self):
+        self.step.status = "completed"
+        self.step.confirmation_required = True
+        self.step.save()
+        later = RouteStep.objects.create(workspace=self.workspace, route=self.route, service=self.step.service,
+            sequence=2, title="Dependent", due_date=self.step.due_date, predecessor_sequences=[1])
+        self.assertEqual(executable_steps(self.route), [])
+        self.assertEqual([e["reason"] for e in monitor_route(self.workspace, self.route.pk)], ["no_document"])
+        with self.assertRaises(DomainError):
+            complete_step(self.workspace, later.pk, None)
+        self.step.documents.create(workspace=self.workspace, label="Synthetic proof")
+        self.assertEqual(executable_steps(self.route), [later])
+        self.assertEqual([e["reason"] for e in monitor_route(self.workspace, self.route.pk)], ["overdue"])
+        self.assertEqual(self.route.tasks.filter(status="open").count(), 1)
+
+    def test_unreachable_handoff_follows_owner_and_closes_on_contact(self):
+        employee = self.workspace.employees.create(full_name="Synthetic coordinator")
+        for _ in range(2):
+            save_contact(self.workspace, self.route.pk, "no_answer", "", None, None)
+        assign_route(self.workspace, self.route.pk, employee, None)
+        handoff = self.route.tasks.get(status="open", title__contains="неудачной связи")
+        self.assertEqual(handoff.assignee, employee)
+        save_contact(self.workspace, self.route.pk, "reached", "", None, None)
+        handoff.refresh_from_db()
+        self.assertEqual(handoff.status, "done")
+        self.assertTrue(self.route.tasks.filter(status="open", title__contains="истёк").exists())
 
     def test_parallel_earliest_executable_step(self):
         self.step.due_date = date(2026, 12, 20)

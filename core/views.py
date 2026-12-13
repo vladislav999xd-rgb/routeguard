@@ -22,7 +22,7 @@ from .demo import create_demo_workspace
 from .exceptions import DomainError
 from .models import AIGeneration, Appointment, Comment, ContactResult, Document, Employee, Membership, Patient, Route, RouteStep, ScheduleSlot, Service, Study, Task, Workspace
 from .serializers import EmployeeSerializer, PatientDetailSerializer, PatientListSerializer, RouteDetailSerializer, RouteListSerializer, SlotSerializer, TaskSerializer, coordinator_patient, coordinator_route, coordinator_slot, coordinator_service_label, coordinator_task
-from .services import add_document, assign_route, author_name, audit, book_slot, clinical_slot_bounds, complete_step, confirm_route, create_approved_demo_route, ensure_follow_up_task, executable_steps, patient_operational_info, priority_info, public_demo_route_plans, register_patient, request_slot_task, save_contact
+from .services import add_document, assign_route, author_name, audit, book_slot, clinical_slot_bounds, complete_step, confirm_route, create_approved_demo_route, executable_steps, patient_operational_info, priority_info, public_demo_route_plans, register_patient, request_slot_task, save_contact
 from .workspace import cleanup_expired_demo_workspaces, get_workspace
 
 
@@ -90,7 +90,7 @@ def session_payload(request, workspace):
     return {
         "authenticated": request.user.is_authenticated,
         "user": {"username": request.user.username, "name": request.user.get_full_name() or request.user.username} if request.user.is_authenticated else None,
-        "workspace": {"id": str(workspace.id), "name": workspace.name, "kind": workspace.kind, "demo_date": workspace.demo_date, "expires_at": workspace.expires_at} if workspace else None,
+        "workspace": {"id": str(workspace.id), "name": workspace.name, "kind": workspace.kind, "demo_date": workspace.demo_date, "working_date": workspace.working_date, "expires_at": workspace.expires_at} if workspace else None,
         "role": membership.role if membership else ("demo" if workspace else None),
         "capabilities": {"medical_review": medical, "knowledge": bool(medical or (workspace and workspace.kind == Workspace.Kind.DEMO and membership and request.user.is_staff and membership.role == Membership.Role.ADMIN))},
     }
@@ -168,7 +168,7 @@ def admin_dashboard(request):
     priority_filter = request.query_params.get("priority", "all")
     if priority_filter not in {"all", "high", "medium", "low"}:
         raise DomainError("Неизвестная группа приоритета.")
-    today = workspace.demo_date if workspace.kind == Workspace.Kind.DEMO else timezone.localdate()
+    today = workspace.working_date
     routes = list(route_queryset(workspace))
     active = [row for row in routes if row.status in {Route.Status.DRAFT, Route.Status.ACTIVE}]
     priority_groups = {"critical": "high", "high": "high", "medium": "medium", "normal": "low"}
@@ -659,7 +659,7 @@ def patient_create_route(request, patient_id):
 def dashboard(request):
     workspace = get_workspace(request)
     deny_front_desk(request, workspace)
-    today = workspace.demo_date if workspace.kind == Workspace.Kind.DEMO else timezone.localdate()
+    today = workspace.working_date
     routes = list(route_queryset(workspace))
     active = [route for route in routes if route.status in {Route.Status.DRAFT, Route.Status.ACTIVE}]
     prioritized = sorted(active, key=lambda route: (-priority_info(route)["score"], route.due_date, route.id))[:8]
@@ -967,7 +967,6 @@ def appointment_status(request, appointment_id):
         route.attention_reason = Route.Attention.CANCELLED if target == Appointment.Status.CANCELLED else Route.Attention.MISSED
         route.return_reason = appointment.reason or appointment.get_status_display()
         route.save(update_fields=["status", "attention_reason", "return_reason"])
-        ensure_follow_up_task(workspace, route, target, route.assignee)
         audit(workspace, route, f"appointment_{target}", f"Запись: {appointment.get_status_display()}", author_name(workspace, request.user))
         from .ai_monitor import monitor_route
         monitor_route(workspace, route.pk)

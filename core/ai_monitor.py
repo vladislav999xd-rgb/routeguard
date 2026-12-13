@@ -6,7 +6,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from .models import ActionKey, Appointment, ContactResult, Route, RouteStep, ScheduleSlot, Task
-from .services import audit, clinical_slot_bounds, no_slot_task_title, priority_info
+from .services import BOOKING_REVIEWS, audit, clinical_slot_bounds, no_slot_task_title, priority_info
 from .exceptions import DomainError
 from .appointment_sync import reconcile_route_appointments
 
@@ -34,8 +34,8 @@ def _step_reason(workspace, route, step, now, appointment_state=None):
         return "no_document" if step.confirmation_required and not step.documents.filter(workspace=workspace).exists() else None
     prior = route.steps.filter(workspace=workspace, required=True)
     prior = prior.filter(sequence__lt=step.sequence) if step.predecessor_sequences is None else prior.filter(sequence__in=step.predecessor_sequences)
-    if prior.exclude(status=RouteStep.Status.COMPLETED).exists():
-        return "appointment_review" if appointment_state == "dependency_conflict" else None
+    if any(not item.prerequisites_met() for item in prior):
+        return "appointment_review" if appointment_state not in {"scheduled", "blocked", "missing"} else None
     if appointment_state == "scheduled":
         return None
     if appointment_state in {"ambiguous", "unknown", "dependency_conflict"}:
@@ -61,7 +61,7 @@ def _step_reason(workspace, route, step, now, appointment_state=None):
     except DomainError:
         return "medical_review"
     candidates = ScheduleSlot.objects.filter(workspace=workspace, service=step.service,
-        status=ScheduleSlot.Status.FREE, starts_at__gte=now, starts_at__date__lte=latest)
+        status=ScheduleSlot.Status.FREE, starts_at__gt=now, starts_at__date__lte=latest)
     if earliest:
         candidates = candidates.filter(starts_at__date__gte=earliest)
     available = candidates.exists()
@@ -81,7 +81,8 @@ def monitor_route(workspace, route_id):
             item["step_id"]: item["state"]
             for item in reconcile_route_appointments(workspace, route.pk)["steps"]
         }
-    for step in route.steps.filter(workspace=workspace).order_by("sequence") if route.status == Route.Status.ACTIVE else []:
+    steps = list(route.steps.filter(workspace=workspace).order_by("sequence")) if route.status == Route.Status.ACTIVE else []
+    for step in steps:
         reason = _step_reason(workspace, route, step, now, appointment_states.get(step.pk))
         if not reason:
             continue
@@ -124,6 +125,10 @@ def monitor_route(workspace, route_id):
                                  else "Связаться после неявки и подобрать запись для ")
                 legacy = route.tasks.select_for_update().filter(workspace=workspace, kind=Task.Kind.FOLLOW_UP,
                     status=Task.Status.OPEN, title__startswith=legacy_prefix).exclude(pk__in=active_task_ids).first()
+                if legacy is None:
+                    legacy = route.tasks.filter(workspace=workspace, kind=Task.Kind.FOLLOW_UP,
+                        status=Task.Status.OPEN, title=f"Связаться с пациентом {route.patient.full_name}"
+                    ).exclude(pk__in=active_task_ids).first()
                 if legacy is not None:
                     # Preserve the title already shown in the route and audit history.
                     # The action marker binds this existing task to the exact step.
@@ -131,22 +136,44 @@ def monitor_route(workspace, route_id):
             if task is None:
                 task = Task.objects.create(workspace=workspace, route=route, kind=Task.Kind.FOLLOW_UP,
                     title=title, assignee=route.assignee, due_at=now)
-            active_task_ids.add(task.pk)
         else:
             kind = Task.Kind.CALLBACK if reason == "callback" else Task.Kind.REVIEW
             title = f"{REASONS[reason]}: {step.title}" if step else REASONS[reason]
             candidates = route.tasks.filter(workspace=workspace, kind=kind, status=Task.Status.OPEN)
-            task = candidates.first() if reason == "callback" else candidates.filter(title=title[:240]).first()
+            task = candidates.first() if reason == "callback" else candidates.filter(
+                title=title[:240]).exclude(pk__in=active_task_ids).first()
             if task is None:
                 task = Task.objects.create(workspace=workspace, route=route, kind=kind,
                     title=title[:240], assignee=route.assignee, due_at=now)
+        active_task_ids.add(task.pk)
         marker.response = {"task_id": task.pk, "reason": reason, "resolved": False}
         marker.save(update_fields=["response"])
         audit(workspace, route, "monitor_task", REASONS[reason], "Мониторинг маршрутов")
         results.append({"task_id": task.pk, "reason": reason, "priority": priority_info(route)})
-    # Close legacy service-created tasks once their route-level reason disappears.
-    if route.status != Route.Status.ACTIVE or not any(reason in {"cancelled", "missed", "no_booking", "no_slot"} for reason, _, _ in events):
+    # Explicit slot requests may predate monitoring or coexist with a missed visit.
+    resolved_slots = [no_slot_task_title(s) for s in steps
+                      if appointment_states[s.pk] in {"scheduled", "completed", "attendance_unconfirmed"}]
+    if resolved_slots:
+        route.tasks.filter(workspace=workspace, status=Task.Status.OPEN, kind=Task.Kind.FOLLOW_UP,
+                           title__in=resolved_slots).update(status=Task.Status.DONE, completed_at=timezone.now())
+    # A contact has no step ID. Only resolve it automatically for an unambiguous new booking.
+    pending = [s for s in steps if s.status not in {RouteStep.Status.COMPLETED, RouteStep.Status.CANCELLED}]
+    if len(pending) == 1 and appointment_states[pending[0].pk] == "scheduled":
+        booking = pending[0].appointments.filter(workspace=workspace, status=Appointment.Status.SCHEDULED).first()
+        if booking:
+            route.tasks.filter(workspace=workspace, status=Task.Status.OPEN, kind=Task.Kind.REVIEW,
+                               title__in=BOOKING_REVIEWS.values(), created_at__lte=booking.created_at
+                               ).update(status=Task.Status.DONE, completed_at=timezone.now())
+    # A change in urgency (e.g. no slot -> overdue) is not evidence of a booking.
+    if route.status in {Route.Status.COMPLETED, Route.Status.CANCELLED}:
         route.tasks.filter(workspace=workspace, kind=Task.Kind.FOLLOW_UP, status=Task.Status.OPEN).update(status=Task.Status.DONE, completed_at=timezone.now())
+    elif steps and all(appointment_states[s.pk] in {"scheduled", "completed", "attendance_unconfirmed"}
+                       for s in steps if s.required):
+        route.tasks.filter(workspace=workspace, kind=Task.Kind.FOLLOW_UP, status=Task.Status.OPEN,
+                           title__in=[prefix + route.patient.full_name for prefix in (
+                               "Связаться с пациентом ", "Подобрать новую запись после отмены для ",
+                               "Связаться после неявки и подобрать запись для ",
+                           )]).update(status=Task.Status.DONE, completed_at=timezone.now())
     if route.status != Route.Status.ACTIVE or not contact or contact.outcome != ContactResult.Outcome.CALLBACK:
         route.tasks.filter(workspace=workspace, kind=Task.Kind.CALLBACK, status=Task.Status.OPEN).update(status=Task.Status.DONE, completed_at=timezone.now())
     return results

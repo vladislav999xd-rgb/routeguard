@@ -163,7 +163,7 @@ def _dependencies_complete(route, step):
     prior = prior.filter(sequence__lt=step.sequence) if step.predecessor_sequences is None else prior.filter(
         sequence__in=step.predecessor_sequences,
     )
-    return not prior.exclude(status=RouteStep.Status.COMPLETED).exists()
+    return all(item.prerequisites_met() for item in prior)
 
 
 def _predecessors_booked_before(route, step, starts_at, reconciled):
@@ -178,7 +178,7 @@ def _predecessors_booked_before(route, step, starts_at, reconciled):
         sequence__in=step.predecessor_sequences,
     )
     for predecessor in prior:
-        if predecessor.status == RouteStep.Status.COMPLETED:
+        if predecessor.prerequisites_met():
             continue
         state = reconciled.get(predecessor.pk)
         if not state or state[0] != "scheduled" or state[1] is None or state[1] >= starts_at:

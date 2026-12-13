@@ -5,6 +5,7 @@ in this test are clearly labelled fixtures, not a medical recommendation.
 """
 
 from datetime import date, datetime, timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
@@ -25,9 +26,9 @@ from core.services import book_slot, complete_step, confirm_route, save_contact
 @override_settings(AI_ENABLED=False)
 class ReleaseCycle211Tests(TestCase):
     def test_synthetic_conclusion_to_restored_and_completed_route(self):
-        workspace = create_demo_workspace()
-        workspace.demo_date = date(2026, 12, 4)
-        workspace.save(update_fields=["demo_date"])
+        # Generate the slots on the same calendar as the fixed synthetic conclusion.
+        with patch("core.demo.timezone.localdate", return_value=date(2026, 12, 4)):
+            workspace = create_demo_workspace()
         patient = workspace.patients.get(code="P002")
         medical_user = get_user_model().objects.create_user("release-medical-reviewer", is_staff=True)
         front_desk = get_user_model().objects.create_user("release-front-desk")

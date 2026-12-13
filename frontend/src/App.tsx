@@ -348,7 +348,7 @@ function AppShell({ children }: { children: ReactNode }) {
 
 function Dashboard() {
   const { session } = useSession()
-  const today = session?.workspace?.demo_date ?? new Date().toISOString().slice(0, 10)
+  const today = session?.workspace?.working_date ?? session?.workspace?.demo_date ?? new Date().toISOString().slice(0, 10)
   const searchRef = useRef<HTMLInputElement>(null)
   const { data, error, reload } = useLoad<DashboardData>(() => api('/dashboard/'))
   if (error) return <ErrorState error={error} retry={reload} />
@@ -390,7 +390,7 @@ function duePresentation(row: RouteRow, today: string) {
 
 function RouteTable({ rows }: { rows: RouteRow[] }) {
   const { session } = useSession()
-  const today = session?.workspace?.demo_date ?? new Date().toISOString().slice(0, 10)
+  const today = session?.workspace?.working_date ?? session?.workspace?.demo_date ?? new Date().toISOString().slice(0, 10)
   const navigate = useNavigate()
   const choose = (row: RouteRow) => navigate(`/app/patients/${row.patient_id}?route=${row.id}`)
   const onRowKey = (event: KeyboardEvent<HTMLTableRowElement>, row: RouteRow) => {

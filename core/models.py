@@ -22,6 +22,10 @@ class Workspace(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField(null=True, blank=True)
 
+    @property
+    def working_date(self):
+        return self.demo_date if self.kind == self.Kind.DEMO else timezone.localdate()
+
     def reference_now(self) -> datetime:
         current = timezone.localtime()
         if self.kind == self.Kind.DEMO:
@@ -180,6 +184,11 @@ class Route(models.Model):
 
 
 class RouteStep(models.Model):
+    def prerequisites_met(self):
+        return self.status == self.Status.COMPLETED and (
+            not self.confirmation_required or self.documents.filter(workspace_id=self.workspace_id).exists()
+        )
+
     class Status(models.TextChoices):
         PENDING = "pending", "Ожидает"
         SCHEDULED = "scheduled", "Запланирован"

@@ -221,7 +221,7 @@ function Schedule({ session }: { session: Session }) {
   const [params, setParams] = useSearchParams()
   const [status, setStatus] = useState<'free'|'busy'>('free')
   const [service, setService] = useState('all')
-  const [day, setDay] = useState(() => session.workspace?.demo_date || new Date().toLocaleDateString('sv-SE'))
+  const [day, setDay] = useState(() => session.workspace?.working_date || session.workspace?.demo_date || new Date().toLocaleDateString('sv-SE'))
   const step = params.get('step')
   const routeMode = Boolean(step)
   const query = new URLSearchParams({ date: day, status: routeMode ? 'free' : status })

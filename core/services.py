@@ -52,7 +52,7 @@ def document_content_matches_type(content: bytes, content_type: str) -> bool:
 
 
 def audit(workspace: Workspace, route: Route | None, event_type: str, message: str, author: str) -> None:
-    AuditEvent.objects.create(workspace=workspace, route=route, event_type=event_type, message=message, author=author, demo_date=workspace.demo_date)
+    AuditEvent.objects.create(workspace=workspace, route=route, event_type=event_type, message=message, author=author, demo_date=workspace.working_date)
 
 
 def current_employee(workspace, user):
@@ -140,7 +140,7 @@ def register_patient(workspace: Workspace, full_name: str, birth_date_value, use
         birth_date = date.fromisoformat(str(birth_date_value))
     except (TypeError, ValueError) as exc:
         raise DomainError("Укажите корректную дату рождения.") from exc
-    today = workspace.demo_date if workspace.kind == Workspace.Kind.DEMO else timezone.localdate()
+    today = workspace.working_date
     if birth_date >= today or birth_date < today - timedelta(days=365 * 120):
         raise DomainError("Дата рождения находится вне допустимого диапазона.")
 
@@ -231,7 +231,7 @@ def executable_steps(route: Route) -> list[RouteStep]:
             prior.sequence < step.sequence if step.predecessor_sequences is None
             else prior.sequence in step.predecessor_sequences
         )]
-        if all(prior.status == RouteStep.Status.COMPLETED for prior in predecessors):
+        if all(prior.prerequisites_met() for prior in predecessors):
             result.append(step)
     return result
 
@@ -243,7 +243,7 @@ def monitor_after_write(workspace, route):
 
 
 def priority_info(route: Route) -> dict:
-    today = route.workspace.demo_date if route.workspace.kind == Workspace.Kind.DEMO else timezone.localdate()
+    today = route.workspace.working_date
     prefetched_tasks = getattr(route, "_prefetched_objects_cache", {}).get("tasks")
     if prefetched_tasks is None:
         open_task_today = route.tasks.filter(status=Task.Status.OPEN, due_at__date__lte=today).exists()
@@ -355,53 +355,9 @@ def _ensure_previous_required_steps_complete(workspace: Workspace, step: RouteSt
         predecessors = predecessors.filter(sequence__lt=step.sequence)
     else:
         predecessors = predecessors.filter(sequence__in=step.predecessor_sequences)
-    incomplete_previous = list(
-        predecessors
-        .exclude(status=RouteStep.Status.COMPLETED)
-        .order_by("sequence")[:1]
-    )
-    if incomplete_previous:
-        raise DomainError(f"Сначала завершите обязательный шаг: {incomplete_previous[0].title}.")
-
-
-@transaction.atomic
-def ensure_follow_up_task(workspace: Workspace, route: Route, appointment_status: str, assignee=None) -> Task:
-    """Keep exactly one open rebooking task after a cancellation or missed visit."""
-    if route.workspace_id != workspace.id:
-        raise DomainError("Маршрут недоступен.")
-    if appointment_status not in {Appointment.Status.CANCELLED, Appointment.Status.MISSED}:
-        raise DomainError("Задача повторной записи создаётся только после отмены или неявки.")
-
-    open_tasks = list(
-        Task.objects.select_for_update()
-        .filter(workspace=workspace, route=route, kind=Task.Kind.FOLLOW_UP, status=Task.Status.OPEN)
-        .order_by("id")
-    )
-    title = (
-        f"Подобрать новую запись после отмены для {route.patient.full_name}"
-        if appointment_status == Appointment.Status.CANCELLED
-        else f"Связаться после неявки и подобрать запись для {route.patient.full_name}"
-    )
-    employee = assignee or route.assignee
-    due_at = workspace.reference_now()
-    if open_tasks:
-        task = open_tasks[0]
-        task.assignee = employee
-        task.title = title
-        task.due_at = due_at
-        task.completed_at = None
-        task.save(update_fields=["assignee", "title", "due_at", "completed_at"])
-        if len(open_tasks) > 1:
-            Task.objects.filter(pk__in=[item.pk for item in open_tasks[1:]]).update(status=Task.Status.CANCELLED)
-        return task
-    return Task.objects.create(
-        workspace=workspace,
-        route=route,
-        assignee=employee,
-        kind=Task.Kind.FOLLOW_UP,
-        title=title,
-        due_at=due_at,
-    )
+    for prior in predecessors.order_by("sequence"):
+        if not prior.prerequisites_met():
+            raise DomainError(f"Сначала завершите обязательный шаг: {prior.title}.")
 
 
 def recalculate_route(route: Route) -> Route:
@@ -510,6 +466,10 @@ def assign_route(workspace, route_id, employee, user):
     route = Route.objects.select_for_update().get(pk=route_id, workspace=workspace)
     if employee.workspace_id != workspace.id or not employee.active:
         raise DomainError("Сотрудник недоступен.")
+    # Transfer outstanding organisational work together with the route.
+    route.tasks.filter(workspace=workspace, status=Task.Status.OPEN).exclude(
+        title=MEDICAL_HANDOFF
+    ).update(assignee=employee)
     route.assignee = employee
     if route.attention_reason == Route.Attention.NO_ASSIGNEE:
         route.attention_reason = ""
@@ -725,6 +685,15 @@ def add_document(workspace, step_id, label, user, *, kind=Document.Kind.CONFIRMA
     return document
 
 
+MEDICAL_HANDOFF = "Передать вопрос медицинскому специалисту"
+UNREACHABLE = "Проверить дальнейшие действия после неудачной связи"
+BOOKING_REVIEWS = {
+    ContactResult.Outcome.NO_SUITABLE_TIME: "Проверить варианты времени записи",
+    ContactResult.Outcome.ALREADY_BOOKED: "Сверить сообщение пациента о существующей записи",
+    ContactResult.Outcome.RESCHEDULE_REQUESTED: "Проверить запрос на перенос посещения",
+}
+
+
 @transaction.atomic
 def save_contact(workspace, route_id, outcome, note, callback_at, user, idempotency_key=""):
     route = Route.objects.select_for_update().get(pk=route_id, workspace=workspace)
@@ -760,22 +729,31 @@ def save_contact(workspace, route_id, outcome, note, callback_at, user, idempote
     employee = current_employee(workspace, user) or route.assignee
     result = ContactResult.objects.create(workspace=workspace, route=route, employee=employee, outcome=outcome, note=note, callback_at=callback_dt)
     review_titles = {
-        ContactResult.Outcome.NEEDS_DOCTOR: "Передать вопрос медицинскому специалисту",
-        ContactResult.Outcome.NO_SUITABLE_TIME: "Проверить варианты времени записи",
-        ContactResult.Outcome.ALREADY_BOOKED: "Сверить сообщение пациента о существующей записи",
+        **BOOKING_REVIEWS,
+        ContactResult.Outcome.NEEDS_DOCTOR: MEDICAL_HANDOFF,
         ContactResult.Outcome.EXAMINED_ELSEWHERE: "Проверить подтверждение посещения в другой организации",
-        ContactResult.Outcome.RESCHEDULE_REQUESTED: "Проверить запрос на перенос посещения",
+        ContactResult.Outcome.NO_ANSWER: UNREACHABLE,
+        ContactResult.Outcome.REFUSED_VISIT: "Передать ответственному отказ от посещения",
+        ContactResult.Outcome.DECLINED: "Передать ответственному отказ от разговора",
     }
+    if outcome != ContactResult.Outcome.NO_ANSWER:
+        route.tasks.filter(workspace=workspace, kind=Task.Kind.REVIEW, title=UNREACHABLE,
+                           status=Task.Status.OPEN).update(status=Task.Status.DONE, completed_at=timezone.now())
     if outcome in review_titles:
         # A patient's statement is not proof of a booking or completed medical step.
-        Task.objects.get_or_create(
+        responsible = route.assignee if route.assignee and route.assignee.active else current_employee(workspace, user)
+        if outcome == ContactResult.Outcome.NEEDS_DOCTOR:
+            responsible = None
+        task, created = Task.objects.get_or_create(
             workspace=workspace,
             route=route,
             kind=Task.Kind.REVIEW,
             title=review_titles[outcome],
             status=Task.Status.OPEN,
-            defaults={"assignee": None, "due_at": workspace.reference_now()},
+            defaults={"assignee": responsible, "due_at": workspace.reference_now()},
         )
+        if created:
+            audit(workspace, route, "contact_handoff", task.title, author_name(workspace, user))
     if outcome == ContactResult.Outcome.CALLBACK:
         open_tasks = list(
             Task.objects.select_for_update()

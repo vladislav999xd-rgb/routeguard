@@ -2,9 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from django.utils import timezone
-
-from .models import Appointment, AppointmentFeedEvent, ContactResult, Route, RouteStep, Workspace
+from .models import Appointment, AppointmentFeedEvent, ContactResult, Route, RouteStep
 
 
 def _restored_step_ids(workspace):
@@ -62,7 +60,7 @@ def _restored_step_ids(workspace):
 
 
 def organisational_snapshot(workspace):
-    today = workspace.demo_date if workspace.kind == Workspace.Kind.DEMO else timezone.localdate()
+    today = workspace.working_date
     routes = list(Route.objects.filter(workspace=workspace).only("id", "status", "attention_reason"))
     live_ids = [route.id for route in routes if route.status in {Route.Status.DRAFT, Route.Status.ACTIVE}]
     incomplete_ids = set(RouteStep.objects.filter(

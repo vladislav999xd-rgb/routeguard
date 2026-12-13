@@ -6,6 +6,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from core.demo import create_qa_demo_workspace
+from core.ai_monitor import monitor_route
 from core.exceptions import DomainError
 from core.models import Appointment, ContactResult, Route, RouteStep, ScheduleSlot, Task
 from core.services import book_slot, complete_step, save_contact
@@ -104,6 +105,23 @@ class RouteGuardRegressionTests(TestCase):
         self.assertEqual(first.status, RouteStep.Status.PENDING)
         self.assertEqual(second.status, RouteStep.Status.PENDING)
         self.assertEqual(route.status, Route.Status.ACTIVE)
+
+    def test_existing_missed_task_and_reported_booking_wait_for_confirmation(self):
+        route = self.route("P013")
+        task = route.tasks.get(kind=Task.Kind.FOLLOW_UP, status=Task.Status.OPEN)
+        for _ in range(2):
+            monitor_route(self.workspace, route.pk)
+        self.assertEqual(route.tasks.get(kind=Task.Kind.FOLLOW_UP, status=Task.Status.OPEN), task)
+        save_contact(self.workspace, route.pk, ContactResult.Outcome.ALREADY_BOOKED, "", None, None)
+        review = route.tasks.get(kind=Task.Kind.REVIEW, status=Task.Status.OPEN)
+        task.refresh_from_db()
+        self.assertEqual(task.status, Task.Status.OPEN)
+        step = route.steps.get(status=RouteStep.Status.PENDING)
+        book_slot(self.workspace, step.pk, self.future_slot(step).pk, None)
+        review.refresh_from_db()
+        self.assertEqual(review.status, Task.Status.DONE)
+        self.assertIsNotNone(review.completed_at)
+        self.assertFalse(route.tasks.filter(status=Task.Status.OPEN).exists())
 
     def test_p013_rebooking_and_last_required_step_completion_close_route(self):
         route = self.route("P013")

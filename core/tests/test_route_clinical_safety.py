@@ -1,5 +1,6 @@
 """Synthetic-only regression coverage for clinical routing and booking gates."""
 from datetime import date, datetime, time
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -97,7 +98,8 @@ class RouteClinicalSafetyTests(TestCase):
 
 class ClinicalSlotWindowTests(TestCase):
     def setUp(self):
-        self.workspace = create_demo_workspace()
+        with patch("core.demo.timezone.localdate", return_value=date(2026, 12, 4)):
+            self.workspace = create_demo_workspace()
         self.user = get_user_model().objects.create_user("clinical-slot-reviewer", is_staff=True)
         Membership.objects.create(workspace=self.workspace, user=self.user, role="admin")
         MedicalReviewer.objects.create(workspace=self.workspace, user=self.user, verified=True,
