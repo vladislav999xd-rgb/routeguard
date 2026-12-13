@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useNavigate } from 'react-router-dom'
 import { BarChart3, CalendarDays, LogOut, UserRound } from 'lucide-react'
 import { api, formatDate, post, Session } from '../api'
 import { RouteMark } from '../Brand'
 import CurrentDate from './CurrentDate'
 import './admin.css'
+
+const ReturnTrend = lazy(() => import('./ReturnTrend'))
 
 type Analytics = {
   finance: {
@@ -84,17 +86,25 @@ function FinancialSummary({ data }: { data: Analytics }) {
     </div>
     <p className="admin-manager-date">Суммы рассчитаны по известным ценам. Оплата и дополнительный доход от работы системы не подтверждены.</p>
     <div className="admin-manager-grid">
-      <section className="admin-panel admin-manager-breakdown"><h2>Воронка возврата</h2>
+      <section className="admin-panel manager-funnel"><h2>Воронка возврата</h2>
         {(Object.keys(stages) as (keyof typeof stages)[]).map(key =>
-          <div key={key}><span>{stages[key]}</span><b>{f.funnel[key]}</b></div>)}
-        <p>Только этапы, последовательно прошедшие указанные стадии в выбранный период. Контакт фиксируется по маршруту.</p>
+          <div key={key}>
+            <div><span>{stages[key]}</span><b>{f.funnel[key]}</b></div>
+            <div className="manager-funnel-track" aria-hidden="true">
+              <span style={{ width: (100 * f.funnel[key] / Math.max(1, f.funnel.detected)) + '%' }}/>
+            </div>
+          </div>)}
+        <p>Воронка начинается с неявки или отмены записи. Учитываем стадии, пройденные по порядку за период. Если контакт подходит сразу к нескольким этапам, он остаётся только в статистике контактов.</p>
       </section>
       <section className="admin-panel manager-trend"><h2>Динамика возвратов</h2>
-        {f.trend.length ? <div tabIndex={0}><table><thead><tr><th>Период</th><th>Выявлено</th><th>Записано</th><th>Посещено</th><th>Стоимость</th></tr></thead>
+        {f.trend.length ? <>
+          <Suspense fallback={<p>Загрузка графика…</p>}><ReturnTrend rows={f.trend}/></Suspense>
+          <details><summary>Числа и стоимость по периодам</summary>
+          <div tabIndex={0}><table><thead><tr><th>Период</th><th>Выявлено</th><th>Записано</th><th>Посещено</th><th>Стоимость</th></tr></thead>
           <tbody>{f.trend.map(row => <tr key={row.period}>
             <th scope="row">{row.period.split('-').reverse().join('.')}</th><td>{row.detected}</td><td>{row.booked}</td><td>{row.attended}</td>
             <td>{price(row.value, row.attended, row.unpriced)}{row.unpriced > 0 && <small> Без цены — {row.unpriced}</small>}</td>
-          </tr>)}</tbody></table></div> : <p>За период событий нет.</p>}
+          </tr>)}</tbody></table></div></details></> : <p>За период событий нет.</p>}
         <p>Показаны даты с событиями. Каждое событие относится к своей дате, даже если предыдущая стадия была раньше выбранного периода.</p>
       </section>
     </div>
@@ -130,7 +140,7 @@ function Dashboard() {
       <FinancialSummary data={data}/>
       <div className="admin-manager-grid"><MetricDetails title="Причины внимания" rows={data.attention_reasons} labels={reasonLabels}/><MetricDetails title="Результаты контактов" rows={data.contact_outcomes} labels={contactLabels}/></div>
       <section className="admin-panel admin-manager-method"><h2>Как рассчитаны показатели</h2>{Object.entries(data.definitions).map(([code, definition]) => <div key={code}><b>{metricLabels[code] || definitionLabels[code] || code}</b><p>{definition}</p></div>)}
-        <p>Под риском учитываем обязательные этапы активных маршрутов после отмены или неявки без новой записи по текущей цене. Для посещений берём цену на дату визита. Каждый этап учитывается один раз в каждом показателе.</p></section>
+        <p>Под риском учитываем доступные обязательные этапы активных маршрутов без записи после истечения срока, отмены записи или неявки. Исключаем отменённые назначения и заблокированные этапы. Для риска берём текущую цену, для посещений — цену на дату визита. Каждый этап учитывается один раз в каждом показателе.</p></section>
     </>}
   </>
 }

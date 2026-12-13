@@ -105,7 +105,14 @@
 .admin-manager-metrics .admin-panel b{overflow-wrap:anywhere;font-size:clamp(20px,2vw,32px)}
 .admin-manager-date select{border:1px solid var(--admin-line);border-radius:8px;padding:8px;background:white;color:inherit}
 .manager-trend{min-width:0}
-.manager-trend>div{overflow:auto;max-height:300px}
+.manager-trend details>div{overflow:auto;max-height:300px}
+.manager-trend summary{cursor:pointer;color:#27654f;padding:10px 0}
+.manager-funnel>div{margin:16px 0}
+.manager-funnel>div>div{display:flex;justify-content:space-between;align-items:center}
+.manager-funnel .manager-funnel-track{justify-content:center;height:12px;background:#edf3ef;border-radius:6px;margin-top:6px}
+.manager-funnel-track span{height:100%;background:#32765e;border-radius:inherit}
+.manager-funnel p{font-size:13px;color:var(--admin-muted)}
+@media(max-width:760px){.admin-manager-shell .admin-sidebar{flex-wrap:wrap}}
 .manager-trend table{width:100%;font-size:13px;border-collapse:collapse;white-space:nowrap}
 .manager-trend :is(td,th){padding:10px 6px;text-align:right;border-bottom:1px solid var(--admin-line)}
 .manager-trend th:first-child{text-align:left}

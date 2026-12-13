@@ -84,14 +84,64 @@ class FinancialAnalyticsTests(TestCase):
         self.step = self.route.steps.get()
         self.now = timezone.now()
 
-    def event(self, uid, state, days):
+    def event(self, uid, state, days, step=None):
         AppointmentFeedEvent.objects.create(
             workspace=self.workspace, patient=self.route.patient, service=self.step.service,
-            step=self.step, appointment_uid=uid, event_uid=f"{uid}-{state}-{days}",
+            step=step or self.step, appointment_uid=uid, event_uid=f"{uid}-{state}-{days}",
             state=state, observed_at=self.now - timedelta(days=days))
 
     def snapshot(self, days=None):
         return organisational_snapshot(self.workspace, days=days)["finance"]
+
+    def second_step(self, predecessors):
+        return RouteStep.objects.create(
+            workspace=self.workspace, route=self.route, service=self.step.service,
+            sequence=self.step.sequence + 1, title="Контрольный этап",
+            predecessor_sequences=predecessors, due_date=self.workspace.working_date - timedelta(days=1))
+
+    def test_overdue_unbooked_risk_until_booking_only_once(self):
+        self.step.due_date = self.workspace.working_date
+        self.step.save(update_fields=["due_date"])
+        base = self.snapshot()
+        self.step.due_date -= timedelta(days=1)
+        self.step.save(update_fields=["due_date"])
+        result = self.snapshot()
+        self.assertEqual(result["risk_count"], base["risk_count"] + 1)
+        self.assertEqual(float(result["at_risk"]) - float(base["at_risk"]), 1800)
+        self.event("old", "missed", 2)
+        self.assertEqual(self.snapshot()["at_risk"], result["at_risk"])
+        self.event("new", "scheduled", 1)
+        self.assertEqual(self.snapshot()["at_risk"], base["at_risk"])
+
+    def test_blocked_optional_and_cancelled_steps_are_excluded(self):
+        base = self.snapshot()["risk_count"]
+        second = self.second_step([self.step.sequence])
+        self.event("lost", "cancelled", 3, second)
+        self.assertEqual(self.snapshot()["risk_count"], base)
+        self.step.status = RouteStep.Status.COMPLETED
+        self.step.save(update_fields=["status"])
+        self.assertEqual(self.snapshot()["risk_count"], base + 1)
+        second.required = False
+        second.save(update_fields=["required"])
+        self.assertEqual(self.snapshot()["risk_count"], base)
+        second.required = True
+        second.status = RouteStep.Status.CANCELLED
+        second.save(update_fields=["required", "status"])
+        self.assertEqual(self.snapshot()["risk_count"], base)
+
+    def test_route_contact_must_have_one_unambiguous_recovery_window(self):
+        second = self.second_step([])
+        self.event("first", "missed", 6)
+        self.event("second", "missed", 5, second)
+        contact = ContactResult.objects.create(workspace=self.workspace, route=self.route, outcome="reached")
+        ContactResult.objects.filter(pk=contact.pk).update(created_at=self.now - timedelta(days=4))
+        self.event("first-new", "scheduled", 3)
+        self.assertEqual(self.snapshot()["funnel"]["contacted"], 0)
+        ContactResult.objects.create(workspace=self.workspace, route=self.route, outcome="reached")
+        result = organisational_snapshot(self.workspace)
+        self.assertEqual(result["contact_outcomes"]["reached"], 2)
+        self.assertEqual(result["finance"]["funnel"]["contacted"], 1)
+        self.assertEqual(result["finance"]["funnel"]["booked"], 0)
 
     def test_demo_risk_then_recovery_and_duplicate_confirmation(self):
         base = self.snapshot()

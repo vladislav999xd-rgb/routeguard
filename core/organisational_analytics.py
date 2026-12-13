@@ -3,9 +3,11 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 from decimal import Decimal
 
+from django.db.models import Prefetch
 from django.utils import timezone
 
 from .models import Appointment, AppointmentFeedEvent, ContactResult, Route, RouteStep, ServicePrice, Workspace
+from .services import executable_steps
 
 
 DEMO_PRICES = {
@@ -86,10 +88,27 @@ def _journey(events):
                 visits.setdefault(uid, visit)
     if visits:
         attended = min(visits.values())
-    return lost, booked, attended, bool(lost and not active)
+    return lost, booked, attended, bool(active)
 
 
-def _financial_metrics(workspace, steps, contacts, days):
+def _contacted_steps(steps, journeys, reached):
+    """A route contact is attributable only when one recovery window is open."""
+    windows = defaultdict(list)
+    for step in steps:
+        lost, booked, _, _ = journeys[step.pk]
+        if lost:
+            windows[step.route_id].append((step.pk, lost, booked))
+    contacted = set()
+    for route_id, times in reached.items():
+        for at in times:
+            candidates = [pk for pk, lost, booked in windows[route_id]
+                          if lost < at and (not booked or at <= booked)]
+            if len(candidates) == 1:
+                contacted.add(candidates[0])
+    return contacted
+
+
+def _financial_metrics(workspace, steps, available, contacts, days):
     demo = workspace.kind == Workspace.Kind.DEMO
     prices = defaultdict(list)
     if not demo:
@@ -118,6 +137,9 @@ def _financial_metrics(workspace, steps, contacts, days):
             reached[contact.route_id].append(contact.created_at)
 
     history = _history(workspace)
+    journeys = {step.pk: _journey(history[step.pk]) for step in steps}
+    contacted = _contacted_steps(steps, journeys, reached)
+    today = workspace.working_date
     risk = visits = Decimal("0.00")
     missing_risk = missing_visits = visit_count = risk_count = 0
     restored = set()
@@ -130,9 +152,10 @@ def _financial_metrics(workspace, steps, contacts, days):
         return trend[day.isoformat() if days and days <= 30 else day.strftime("%Y-%m")]
 
     for step in steps:
-        lost, booked, attended, unresolved = _journey(history[step.pk])
-        if unresolved and step.required and step.status not in {"completed", "cancelled"} and step.route.status == "active":
-            amount = cost(step, workspace.working_date)
+        lost, booked, attended, active = journeys[step.pk]
+        overdue_unbooked = step.due_date < today and step.status == RouteStep.Status.PENDING
+        if step.pk in available and step.required and not active and (lost or overdue_unbooked):
+            amount = cost(step, today)
             risk_count += 1
             missing_risk += amount is None
             if amount is not None:
@@ -154,8 +177,7 @@ def _financial_metrics(workspace, steps, contacts, days):
         if inside(lost):
             bucket(lost)["detected"] += 1
             funnel["detected"] += 1
-            # Contact evidence belongs to the route. Require the correct order.
-            if any(lost < at and inside(at) and (not booked or at <= booked) for at in reached[step.route_id]):
+            if step.pk in contacted:
                 funnel["contacted"] += 1
                 if inside(booked):
                     funnel["booked"] += 1
@@ -173,22 +195,23 @@ def _financial_metrics(workspace, steps, contacts, days):
 
 def organisational_snapshot(workspace, *, days=None):
     today = workspace.working_date
-    routes = list(Route.objects.filter(workspace=workspace).only("id", "status", "attention_reason"))
+    scoped_steps = RouteStep.objects.filter(workspace=workspace, service__workspace=workspace).select_related("service")
+    routes = list(Route.objects.filter(workspace=workspace).only("id", "status", "attention_reason")
+                  .prefetch_related(Prefetch("steps", queryset=scoped_steps)))
+    available = {step.pk for route in routes if route.status == Route.Status.ACTIVE
+                 for step in executable_steps(route)}
     live_ids = [route.id for route in routes if route.status in {Route.Status.DRAFT, Route.Status.ACTIVE}]
-    incomplete_ids = set(RouteStep.objects.filter(
-        workspace=workspace, route_id__in=live_ids, required=True,
-    ).exclude(status=RouteStep.Status.COMPLETED).values_list("route_id", flat=True))
-    overdue_ids = set(RouteStep.objects.filter(
-        workspace=workspace, route_id__in=live_ids, required=True, due_date__lt=today,
-    ).exclude(status=RouteStep.Status.COMPLETED).values_list("route_id", flat=True))
+    steps = [step for route in routes for step in route.steps.all()]
+    incomplete = [step for step in steps if step.route_id in live_ids and step.required
+                  and step.status not in {RouteStep.Status.COMPLETED, RouteStep.Status.CANCELLED}]
+    incomplete_ids = {step.route_id for step in incomplete}
+    overdue_ids = {step.route_id for step in incomplete if step.due_date < today}
     reasons = Counter(route.attention_reason for route in routes if route.id in live_ids and route.attention_reason)
     contacts = ContactResult.objects.filter(workspace=workspace).only("route_id", "outcome", "created_at")
     if days:
         contacts = contacts.filter(created_at__date__range=(timezone.localdate() - timedelta(days=days-1), timezone.localdate()))
     outcomes = Counter(row.outcome for row in contacts)
-    steps = RouteStep.objects.filter(workspace=workspace, route__workspace=workspace,
-                                     service__workspace=workspace).select_related("route", "service")
-    recovered_step_ids, finance = _financial_metrics(workspace, steps, contacts, days)
+    recovered_step_ids, finance = _financial_metrics(workspace, steps, available, contacts, days)
     completed_route_ids = {route.id for route in routes if route.status == Route.Status.COMPLETED}
     recovered_route_ids = set(RouteStep.objects.filter(
         workspace=workspace, route_id__in=completed_route_ids, id__in=recovered_step_ids,
