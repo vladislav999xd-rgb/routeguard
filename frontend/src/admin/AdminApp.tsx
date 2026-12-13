@@ -86,7 +86,7 @@ export default function AdminApp({ session, onLogout }: { session: Session; onLo
   const title = navigation.find(({ to }) => to === location.pathname)?.label || (location.pathname.startsWith('/app/patients/') ? 'Карточка пациента' : 'Рабочее пространство')
   return <div className="admin-shell">
     <aside className={`admin-sidebar ${menuOpen ? 'open' : ''}`}>
-      <NavLink to="/app" className="admin-brand" onClick={() => setMenuOpen(false)}><RouteMark/><span><b>МедМаршрут 2.1</b><small>Рабочее место администратора</small></span></NavLink>
+      <NavLink to="/app" className="admin-brand" onClick={() => setMenuOpen(false)}><RouteMark/><span><b>МедМаршрут 2.2</b><small>Pilot Edition · Рабочее место администратора</small></span></NavLink>
       <nav className="admin-navigation" aria-label="Разделы">{navigation.map(({ to, label, icon: Icon }) => <NavLink key={to} to={to} end={to === '/app'} onClick={() => setMenuOpen(false)}><Icon size={21}/><span>{label}</span></NavLink>)}</nav>
       <nav className="admin-bottom" aria-label="Профиль"><NavLink to="/app/profile" onClick={() => setMenuOpen(false)}><UserRound size={20}/>Мой профиль</NavLink><button onClick={logout}><LogOut size={20}/>Выйти</button></nav>
     </aside>
