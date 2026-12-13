@@ -348,7 +348,7 @@ def admin_route_detail(request, route_id):
 @api_view(["GET", "POST"])
 @permission_classes([AllowAny])
 def admin_communication_script(request, route_id):
-    from .communication_ai import communication_context_hash
+    from .communication_ai import RESPONSE_CODES
     from .ai_services import communication_script_payload, generate_communication_script
 
     workspace = require_front_desk(request)
@@ -367,14 +367,21 @@ def admin_communication_script(request, route_id):
             request_key=request.data.get("request_key", ""),
         )
         return Response(communication_script_payload(row, route), status=201)
-    row = AIGeneration.objects.filter(
+    scripts = AIGeneration.objects.filter(
         workspace=workspace, route=route, kind="communication_script",
-    ).order_by("-id").first()
+    )
+    if "response_code" in request.query_params:
+        code = request.query_params["response_code"]
+        if code not in RESPONSE_CODES:
+            raise DomainError("Выберите организационный ответ из списка.")
+        scripts = scripts.filter(result__response_code=code)
+    row = scripts.order_by("-id").first()
     if row:
         return Response(communication_script_payload(row, route))
-    template = coordinator_route(route, detail=True)["call_assistant"]
+    detail = coordinator_route(route, detail=True)
+    template = detail["call_assistant"]
     return Response({**template, "status": "template", "review_required": True,
-                     "context_hash": communication_context_hash(route), "stale": False})
+                     "context_hash": detail["communication_context_hash"], "stale": False})
 
 
 @api_view(["POST"])

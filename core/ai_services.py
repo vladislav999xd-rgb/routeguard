@@ -513,9 +513,9 @@ def authorize_communication(workspace, user, route):
         raise DomainError("Звонок не разрешён для этого контакта.", code="contact_not_allowed", status_code=403)
 
 
-def communication_context_hash(route, response_code=""):
+def communication_context_hash(route, response_code="", *, context=None):
     from .communication_ai import communication_context_hash as digest
-    return digest(route, response_code)
+    return digest(route, response_code, context=context)
 
 
 def communication_script_payload(row, route):
@@ -576,7 +576,7 @@ def communication_script_payload(row, route):
 def generate_communication_script(workspace, user, route_id, *, response_code="", request_key=""):
     """One explicit, budgeted call. Never retries or sends free text/identifiers."""
     from .communication_ai import (COMMUNICATION_SYSTEM_PROMPT, RESPONSE_CODES,
-                                   build_communication_context, communication_template,
+                                   build_communication_context, communication_template, provider_context,
                                    communication_prompt_version,
                                    normalize_communication_wording,
                                    validate_communication_draft, validate_communication_style)
@@ -588,7 +588,8 @@ def generate_communication_script(workspace, user, route_id, *, response_code=""
     if not isinstance(response_code, str) or response_code not in RESPONSE_CODES:
         raise DomainError("Выберите организационный ответ из списка.")
     context = build_communication_context(route, response_code)
-    source_hash = communication_context_hash(route, response_code)
+    source_hash = communication_context_hash(route, response_code, context=context)
+    request_context = provider_context(context)
     prompt_version = communication_prompt_version()
     control = AIWorkspaceSettings.objects.filter(workspace=workspace).first()
     if control and not control.enabled:
@@ -601,7 +602,7 @@ def generate_communication_script(workspace, user, route_id, *, response_code=""
         raise DomainError("Выбранная модель больше не разрешена сервером.", code="model_not_allowed")
     config = replace(LLMConfig.from_settings(), model=model, retries=0,
                      fallback_enabled=False, fallback_model="")
-    raw = json.dumps(context, ensure_ascii=False, sort_keys=True)
+    raw = json.dumps(request_context, ensure_ascii=False, sort_keys=True)
     if len(raw) + len(COMMUNICATION_SYSTEM_PROMPT) > settings.AI_MAX_INPUT_CHARS:
         raise DomainError("Входной текст превышает лимит.")
     reserve = len(raw.encode()) + len(COMMUNICATION_SYSTEM_PROMPT.encode()) + 3000 + config.max_output_tokens + max(
@@ -639,12 +640,12 @@ def generate_communication_script(workspace, user, route_id, *, response_code=""
             kind="communication_script", fingerprint=fingerprint, source_hash=source_hash,
             prompt_version=prompt_version, reserved_tokens=reserve, model=model,
             result={"response_code": response_code, "context_hash": source_hash,
-                    "source": "template", "review_required": True, **communication_template(response_code)})
+                    "source": "template", "review_required": True, **communication_template(response_code, context)})
     started = time.monotonic()
     provider_result = None
     try:
         provider_result = LLMClient(config).generate_json(
-            COMMUNICATION_SYSTEM_PROMPT, context, model=model, max_attempts=1)
+            COMMUNICATION_SYSTEM_PROMPT, request_context, model=model, max_attempts=1)
         row.input_tokens, row.output_tokens = provider_result.prompt_tokens, provider_result.completion_tokens
         row.additional_tokens = getattr(provider_result, "additional_tokens", 0)
         row.usage_details = getattr(provider_result, "usage_details", {})

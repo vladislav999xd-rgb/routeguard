@@ -24,7 +24,7 @@ type RouteForCall = {
   patient_name: string
   patient_code: string
   communication_context_hash?: string | null
-  call_assistant: { full_text: string } | null
+  call_assistant: { full_text: string; guidance?: Record<string, { action: string; summary: string }> } | null
 }
 
 const responses = [
@@ -43,7 +43,7 @@ const responses = [
 
 const aiResponses = new Set(['no_suitable_time', 'already_booked', 'examined_elsewhere', 'callback', 'refused_visit', 'reschedule_requested', 'needs_doctor', 'other_organisational'])
 const spokenContinuations: Record<string, string> = {
-  no_suitable_time: 'Понимаю. Подскажите, какое время вам удобнее? Я проверю доступные варианты и подтвержу запись после проверки.',
+  no_suitable_time: 'Понимаю. Подскажите, какое время вам удобнее? Я проверю расписание.',
   already_booked: 'Спасибо, что сообщили. Я проверю сведения о записи и при необходимости свяжусь с вами.',
   examined_elsewhere: 'Спасибо, что сообщили. Я передам эту информацию ответственному специалисту для уточнения дальнейших действий.',
   callback: 'Конечно. Подскажите, когда вам удобно, чтобы мы перезвонили?',
@@ -67,6 +67,8 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
   const [notice, setNotice] = useState('')
   const [invalid, setInvalid] = useState(false)
   const [idempotencyKey] = useState(() => crypto.randomUUID())
+  const canGenerate = responseCode === 'reached' || aiResponses.has(responseCode)
+  const scriptUrl = `/admin/routes/${route.id}/communication-script/?response_code=${responseCode === 'reached' ? '' : responseCode}`
   useEffect(() => { busyRef.current = busy }, [busy])
 
   useEffect(() => {
@@ -77,13 +79,14 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
   }, [close])
 
   useEffect(() => {
-    if (!identityConfirmed) {
+    if (!identityConfirmed || !canGenerate) {
       setScript(null)
+      setLoadingSaved(false)
       return
     }
     const controller = new AbortController()
     setLoadingSaved(true)
-    api<Script>(`/admin/routes/${route.id}/communication-script/`, { signal: controller.signal }).then((saved) => {
+    api<Script>(scriptUrl, { signal: controller.signal }).then((saved) => {
       if (controller.signal.aborted) return
       const savedCode = saved.response_code || 'reached'
       if (!Number.isInteger(saved.id) || savedCode !== responseCode) return
@@ -100,7 +103,7 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
       if (!controller.signal.aborted) setError((reason as Error).message)
     }).finally(() => { if (!controller.signal.aborted) setLoadingSaved(false) })
     return () => controller.abort()
-  }, [identityConfirmed, responseCode, route.id])
+  }, [identityConfirmed, responseCode, scriptUrl, canGenerate])
 
   const verifyCurrent = async () => {
     if (!script) {
@@ -113,7 +116,7 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
       }
       return true
     }
-    const current = await api<Script | null>(`/admin/routes/${route.id}/communication-script/`)
+    const current = await api<Script | null>(scriptUrl)
     if (!current || current.id !== script.id || current.stale || current.context_hash !== script.context_hash) {
       setReviewed(false)
       setInvalid(true)
@@ -124,7 +127,8 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
   }
 
   const generate = async () => {
-    if (busy) return
+    if (busy || !identityConfirmed || !canGenerate || busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError('')
     setNotice('')
@@ -157,6 +161,10 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
   }
 
   const selected = responses.find(([code]) => code === responseCode)
+  const guidance = route.call_assistant?.guidance?.[responseCode]
+  const summary = guidance?.summary && responseCode === 'callback' && callbackAt
+    ? guidance.summary + ' ' + new Date(callbackAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
+    : guidance?.summary
   const displayedText = (!script?.stale && script?.full_text) || (responseCode === 'reached' ? route.call_assistant?.full_text : spokenContinuations[responseCode]) || ''
   const canUse = identityConfirmed && reviewed && !!displayedText && !script?.stale && !invalid
   const copy = async () => {
@@ -176,7 +184,7 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
     setError('')
     try {
       if (!await verifyCurrent()) return
-      await post(`/routes/${route.id}/contact/`, { outcome: responseCode, note: '', callback_at: callbackAt || null }, { 'Idempotency-Key': idempotencyKey })
+      await post(`/routes/${route.id}/contact/`, { outcome: responseCode, note: '', callback_at: responseCode === 'callback' ? callbackAt || null : null }, { 'Idempotency-Key': idempotencyKey })
       onSaved()
       close()
     } catch (reason) { setError((reason as Error).message) }
@@ -210,8 +218,8 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
           {script ? <button type="button" disabled={busy || reviewed || script.stale} onClick={approve}>{reviewed ? 'Подтверждено сотрудником' : 'Проверил текст и подтверждаю'}</button> : <label className="admin-script-review"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)}/> Текст проверен сотрудником</label>}
           <button type="button" disabled={!canUse} onClick={copy}>Скопировать проверенный текст</button>
         </div>
-        {selected && <div className="admin-call-followup"><strong>Следующее действие сотрудника</strong><p>{selected[2]}</p><small>Служебная подсказка; не зачитывайте её пациенту как реплику.</small></div>}
-        {aiAvailable ? <button type="button" className="admin-outline admin-generate-button" disabled={busy || loadingSaved} onClick={generate}>{busy ? 'Формируем сценарий…' : aiResponses.has(responseCode) ? 'Сформировать продолжение с ИИ' : 'Сформировать сценарий с ИИ'}</button> : <p className="admin-call-notice">ИИ-сценарии пока доступны только в изолированном синтетическом демо. Используйте организационный шаблон.</p>}
+        {selected && <div className="admin-call-followup"><strong>Следующее действие сотрудника</strong><p>{guidance?.action || selected[2]}</p><small>{summary ? 'Резюме по выбранному ответу · ' + summary : 'Служебная подсказка для сотрудника.'}</small></div>}
+        {aiAvailable ? <button type="button" className="admin-outline admin-generate-button" disabled={busy || loadingSaved || !canGenerate || !!script && !script.stale} onClick={generate}>{busy ? 'Формируем сценарий…' : aiResponses.has(responseCode) ? 'Сформировать продолжение с ИИ' : 'Сформировать сценарий с ИИ'}</button> : <p className="admin-call-notice">ИИ-сценарии пока доступны только в изолированном синтетическом демо. Используйте организационный шаблон.</p>}
       </> : <p className="admin-call-locked">Сценарий и сведения о посещении откроются после подтверждения личности.</p>}
       <form onSubmit={save}>
         {responseCode === 'callback' && <label>Когда перезвонить<input required type="datetime-local" value={callbackAt} onChange={(event) => setCallbackAt(event.target.value)}/></label>}

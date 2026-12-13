@@ -5,7 +5,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from core.demo import create_demo_workspace
-from core.models import AIGeneration, Membership, Route
+from core.models import AIGeneration, ContactResult, Membership, Route
 
 
 class AdminCommunicationApiTests(TestCase):
@@ -25,6 +25,22 @@ class AdminCommunicationApiTests(TestCase):
         self.assertEqual(response.data["source"], "template")
         self.assertEqual(AIGeneration.objects.count(), before)
         self.assertNotIn(self.route.patient.full_name, str(response.data))
+
+    def test_preview_and_contact_summary_do_not_send_notes_or_change_state(self):
+        client = APIClient()
+        client.force_authenticate(self.user)
+        ContactResult.objects.create(workspace=self.workspace, route=self.route, outcome="already_booked",
+                                     note="PRIVATE CONTACT NOTE")
+        url = f"/api/admin/routes/{self.route.pk}/"
+        detail = client.get(url).data
+        self.assertIn("Со слов пациента", detail["contacts"][0]["summary"])
+        self.assertNotIn("PRIVATE CONTACT NOTE", str(detail))
+        guidance = detail["call_assistant"]["guidance"]
+        self.assertIn("специалисту", guidance["needs_doctor"]["action"])
+        self.assertIn("перезвонить", guidance["callback"]["summary"])
+        self.assertEqual(client.get(url + "communication-script/?response_code=free_text").status_code, 400)
+        self.assertEqual(self.route.contacts.count(), 1)
+        self.assertFalse(AIGeneration.objects.exists())
 
     def test_contact_restriction_blocks_script_read_but_not_route_view(self):
         patient = self.route.patient

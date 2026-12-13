@@ -9,17 +9,18 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from core.ai_services import (approve_communication_script, communication_script_payload,
     generate_communication_script)
 from core.communication_ai import (build_communication_context, communication_context_hash,
     communication_prompt_version, render_local_communication_names, normalize_communication_wording,
     validate_communication_draft, validate_communication_style,
-    _available_slots, _date, _local_timestamp)
+    _available_slots, _date, _local_timestamp, next_action, communication_template)
 from core.demo import create_demo_workspace, create_qa_demo_workspace
 from core.exceptions import DomainError
 from core.llm_client import LLMError
-from core.models import (AIBudget, AIGeneration, AppointmentFeedEvent, Facility, Membership,
+from core.models import (AIBudget, AIGeneration, AppointmentFeedEvent, ContactResult, Facility, Membership,
     Patient, Route, ScheduleSlot, Specialist, Workspace)
 
 
@@ -48,6 +49,75 @@ class CommunicationAITests(TestCase):
         return SimpleNamespace(payload=payload or safe_reply(), model="mock", returned_model="mock",
             prompt_tokens=30, completion_tokens=20, additional_tokens=3,
             usage_details={"total_tokens": 53}, attempts=1)
+
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_scoped_history_compact_request_and_changed_contact(self, transport):
+        transport.return_value = self.result()
+        for outcome in ("declined", "no_answer", "reached", "callback"):
+            ContactResult.objects.create(workspace=self.workspace, route=self.route,
+                                         outcome=outcome, note="PRIVATE-NOTE")
+        other = self.workspace.routes.exclude(pk=self.route.pk).first()
+        ContactResult.objects.create(workspace=self.workspace, route=other, outcome="refused_visit")
+        row = generate_communication_script(self.workspace, self.user, self.route.pk)
+        context = transport.call_args.args[1]
+        self.assertEqual(context["previous_contact_outcomes"], ["callback", "reached", "no_answer"])
+        self.assertNotIn("PRIVATE-NOTE", str(context))
+        self.assertNotIn("available_slots", context)
+        self.assertNotIn("appointment_reconciliation", context)
+        self.assertIn("перезвонить", communication_template(context=build_communication_context(self.route))["questions"][0])
+        ContactResult.objects.create(workspace=self.workspace, route=self.route, outcome="needs_doctor")
+        self.assertTrue(communication_script_payload(row, self.route)["stale"])
+        self.assertEqual(transport.call_count, 1)
+
+    def test_local_next_action_respects_booking_and_response(self):
+        context = dict(previous_contact_outcomes=["no_answer"], route_status="active",
+                       attention_reason="", next_step={"title": "Повторный приём"},
+                       next_step_booking_state="scheduled", available_slots=[])
+        self.assertIn("действующую запись", next_action(context, ""))
+        self.assertIn("Повторно", next_action(context, "no_answer"))
+        self.assertIn("медицинскому", next_action(context, "needs_doctor"))
+        self.assertIn("отказ", next_action(context, "refused_visit"))
+        self.assertIn("времени нет", next_action(context, "reschedule_requested"))
+        context["next_step_booking_state"] = "ambiguous"
+        self.assertIn("Сверьте", next_action(context, ""))
+
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_saved_continuation_is_scoped_to_selected_answer(self, transport):
+        transport.return_value = self.result()
+        opening = generate_communication_script(self.workspace, self.user, self.route.pk)
+        callback = generate_communication_script(self.workspace, self.user, self.route.pk, response_code="callback")
+        client = APIClient()
+        client.force_authenticate(self.user)
+        url = f"/api/admin/routes/{self.route.pk}/communication-script/?response_code="
+        self.assertEqual(client.get(url).data["id"], opening.pk)
+        self.assertEqual(client.get(url + "callback").data["id"], callback.pk)
+        self.assertNotIn("id", client.get(url + "already_booked").data)
+        self.assertEqual(transport.call_count, 2)
+
+    def test_invented_facts_and_unsafe_continuations(self):
+        context = build_communication_context(self.route)
+        for code, line in [
+            ("", "Вам назначили МРТ."), ("", "Результаты готовы."),
+            ("", "Приходите завтра."), ("", "Есть свободный слот в 15:10."),
+            ("refused_visit", "Давайте подберём время."),
+            ("needs_doctor", "Давайте я отвечу сама."),
+            ("callback", "Мы договорились о записи."),
+        ]:
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                validate_communication_draft({**safe_reply(), "offer": line},
+                                             {**context, "response_code": code, "available_slots": [],
+                                              "scheduled_visit_at": None})
+
+    @patch("core.ai_services.LLMClient.generate_json")
+    def test_current_answer_overrides_history_and_unrelated_draft_falls_back(self, transport):
+        ContactResult.objects.create(workspace=self.workspace, route=self.route, outcome="no_suitable_time")
+        transport.return_value = self.result()
+        row = generate_communication_script(self.workspace, self.user, self.route.pk, response_code="needs_doctor")
+        self.assertIn("специалисту", transport.call_args.args[1]["next_action"])
+        self.assertEqual(row.result["source"], "template")
+        self.assertIn("специалисту", row.result["questions"][0])
+        self.assertEqual(transport.call_count, 1)
+        self.assertEqual(self.route.contacts.count(), 1)
 
     def test_provider_slot_timestamps_use_clinic_local_time(self):
         utc_time = datetime(2026, 12, 7, 8, 0, tzinfo=datetime_timezone.utc)

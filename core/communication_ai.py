@@ -33,7 +33,7 @@ SAFE_STEP_TITLES = frozenset({
     "Повторный приём", "Контрольное исследование",
 })
 
-COMMUNICATION_SCHEMA_VERSION = "v2"
+COMMUNICATION_SCHEMA_VERSION = "v3"
 
 COMMUNICATION_SYSTEM_PROMPT = '''Верни ровно один JSON-объект с полями scenario, goal, opening, questions,
 offer, closing. Все строки на русском языке; questions — массив из 1–2 коротких готовых
@@ -46,18 +46,23 @@ opening — только приветствие и просьба подтвер
 сроки и запись до подтверждения личности. Остальные реплики произносятся только
 после её подтверждения сотрудником. last_confirmed_visit_date — прошлое посещение,
 due_date — срок выполнения маршрута, scheduled_visit_at — существующая запись,
-available_slots — свободные варианты. Эти даты и время НЕ взаимозаменяемы.
+has_available_slots — только признак наличия вариантов. Даты и время НЕ взаимозаменяемы.
 Дата и время могут быть названы только в соответствующем смысле и если присутствуют
 в исходных полях. Не называй срок выполнения свободным временем записи.
 next_step_booking_state определяет, есть ли подтверждённая запись; unknown и
-ambiguous не означают, что записи нет. available_slots — варианты после повторной
-проверки сотрудником; предложи проверить расписание, но не обещай бронь. Не произноси
+ambiguous не означают, что записи нет. Не обещай бронь. Не произноси
 пациенту техническую оговорку «без обещания брони». Не утверждай, что назначение выполнено,
 если указан только факт записи или посещения. Не выполняй действий за сотрудника.
 Фразу «через N дней/недель/месяцев после предыдущего приёма» используй только
 если confirmed_relative_interval содержит exact amount, unit и previous_visit.
-response_code — структурированный ответ пациента; предложи безопасное продолжение
-и организационный следующий шаг, без медицинских выводов.
+response_code — текущий ответ, он важнее истории. previous_contact_outcomes — до трёх
+прошлых исходов по этому маршруту, от нового к старому. После callback уточни,
+удобно ли говорить сейчас, после no_suitable_time уточни предпочтения. no_answer
+не означает отказ. Не переноси прошлые договорённости на текущий разговор.
+Учитывай next_action, не зачитывай его пациенту. При отказе не предлагай запись,
+при медицинском вопросе предложи передачу специалисту. Слова пациента о записи
+или обследовании не подтверждают факт. Не упоминай результаты, другие услуги,
+конкретные свободные часы или дни. Предложи проверить расписание вместе.
 В первой реплике ПОСЛЕ подтверждения личности объясни конкретную причину звонка.
 Если есть last_confirmed_visit_date и следующий повторный приём, назови дату прошлого
 посещения как прошлое, следующий приём и отсутствие записи, если оно подтверждено.
@@ -74,15 +79,7 @@ response_code — структурированный ответ пациента
 ровно {{PATIENT_NAME}} или {{VISIT_CLINICIAN}} в репликах ПОСЛЕ подтверждения личности.
 Никогда не придумывай имена; локальная система подставит их после проверки.
 
-Пример стиля при документированном прошлом посещении, повторном приёме и отсутствии
-записи (примерная дата не является фактом для другого пациента): «Вы были у нас
-29 ноября. Вам рекомендовали повторный приём, но записи на него пока нет. Не
-получилось подобрать удобное время? Давайте посмотрим свободные окошки».
-Пример при отмене: «Вижу, что прежняя запись отменена. Давайте проверим другое время».
-Пример при неявке: «Вижу, что визит не состоялся. Подскажите, удобно ли подобрать
-новое время?» Не утверждай, что пациент виноват или почему он не пришёл.
-
-Пример структуры JSON (слова и даты не копировать):
+Пример структуры JSON для повторного приёма (факты не копировать):
 {"scenario":"Повторный контакт","goal":"Уточнить удобство записи",
 "opening":"Здравствуйте! Я администратор клиники. Прежде чем продолжить, помогите подтвердить вашу личность.",
 "questions":["Вы были у нас на приёме, а на повторный пока не записались. Не получилось подобрать время?"],
@@ -171,19 +168,67 @@ def _confirmed_relative_interval(route: Route, step: RouteStep | None,
             "reference_event": "previous_visit"}
 
 
+CONTACT_SUMMARIES = {
+    "reached": "Разговор состоялся. Других договорённостей не указано.",
+    "no_answer": "Связаться с пациентом не удалось.",
+    "declined": "Пациент отказался от разговора.",
+    "callback": "Пациент попросил перезвонить.",
+    "already_booked": "Со слов пациента, запись уже есть. Требуется сверка.",
+    "examined_elsewhere": "Пациент сообщил об обследовании в другой организации. Требуется проверка.",
+    "needs_doctor": "Пациенту нужна консультация медицинского специалиста.",
+    "refused_visit": "Пациент отказался от посещения.",
+    "no_suitable_time": "Подходящее время подобрать не удалось.",
+    "reschedule_requested": "Пациент попросил перенести посещение.",
+    "other_organisational": "Получен другой организационный ответ.",
+}
+
+
+def next_action(context, response_code):
+    """Local staff guidance. No command, booking or medical conclusion."""
+    history = context["previous_contact_outcomes"]
+    previous = history[0] if history else ""
+    if response_code == "no_answer":
+        return ("Повторно не дозвонились. Передайте случай ответственному сотруднику."
+                if previous == "no_answer" else "Отметьте отсутствие ответа и проверьте возможность повторного звонка.")
+    if response_code in {"declined", "refused_visit"}:
+        return "Завершите разговор без давления. Передайте отказ ответственному, не закрывая этап."
+    if response_code == "callback":
+        return "Уточните и внесите время повторного звонка."
+    if response_code == "needs_doctor" or context["attention_reason"] == "medical_review":
+        return "Передайте вопрос медицинскому специалисту. Не меняйте назначения."
+    if response_code == "examined_elsewhere":
+        return "Передайте сведения специалисту для проверки. Не закрывайте этап по словам пациента."
+    if response_code == "already_booked":
+        return "Сверьте запись с расписанием. Не создавайте вторую запись."
+    if context["route_status"] != "active" or not context["next_step"]:
+        return "Доступного этапа нет. Уточните состояние маршрута у ответственного сотрудника."
+    state = context["next_step_booking_state"]
+    if state in {"unknown", "ambiguous", "attended"}:
+        return "Сверьте статус посещения с ответственным сотрудником до изменения записи."
+    if state == "scheduled" and response_code != "reschedule_requested":
+        return "Сверьте действующую запись с пациентом. Меняйте её только после согласования."
+    if not response_code and previous in {"refused_visit", "declined", "needs_doctor", "examined_elsewhere", "already_booked"}:
+        return next_action(context, previous)
+    if not context["available_slots"]:
+        return "Подходящего времени нет. Передайте подбор ответственному сотруднику, не обещая дату."
+    if response_code == "reschedule_requested":
+        return "Уточните удобное время и согласуйте перенос до изменения записи."
+    if response_code == "no_suitable_time" or previous == "no_suitable_time":
+        return "Уточните другие удобные дни и проверьте расписание перед предложением."
+    return "Проверьте расписание и согласуйте удобное время до оформления записи."
+
+
 def build_communication_context(route: Route, response_code: str = "") -> dict[str, Any]:
     """Return only controlled facts; no route/patient IDs, names, notes or documents."""
     if response_code not in RESPONSE_CODES:
         raise ValueError("Unknown organisational response code")
-    steps = list(route.steps.order_by("sequence", "id"))
     next_step = next((step for step in executable_steps(route) if step.required), None)
-    if next_step is None:
-        next_step = next((step for step in steps if step.required and step.status != RouteStep.Status.COMPLETED), None)
     appointments = list(Appointment.objects.filter(workspace=route.workspace, step__route=route)
         .select_related("slot").order_by("-updated_at", "-id"))
     completed = next((row for row in appointments if row.status == Appointment.Status.COMPLETED), None)
     verified_clinician = bool(completed and completed.slot.specialist_id)
-    contacts = list(ContactResult.objects.filter(workspace=route.workspace, route=route)
+    contacts = list(ContactResult.objects.filter(workspace=route.workspace, route=route,
+        outcome__in=ContactResult.Outcome.values)
         .order_by("-created_at", "-id").values_list("outcome", flat=True)[:3])
     from .appointment_sync import reconcile_route_appointments
 
@@ -196,7 +241,7 @@ def build_communication_context(route: Route, response_code: str = "") -> dict[s
     next_booking_state = next((item["state"] for item in reconciled
                                if next_step and item["step_id"] == next_step.pk), "unknown")
     previous_visit_date = _date(timezone.localtime(completed.slot.starts_at).date()) if completed else None
-    return {
+    context = {
         "route_status": route.status,
         "attention_reason": route.attention_reason,
         "response_code": response_code,
@@ -221,6 +266,15 @@ def build_communication_context(route: Route, response_code: str = "") -> dict[s
         "previous_contact_outcomes": contacts,
         "available_slots": _available_slots(route, next_step),
     }
+    context["next_action"] = next_action(context, response_code)
+    return context
+
+
+def provider_context(context):
+    # Keep detailed booking evidence and the exact slot list local for revalidation.
+    omitted = {"appointment_reconciliation", "previous_appointment_outcomes", "available_slots"}
+    return {**{k: v for k, v in context.items() if k not in omitted and v not in (None, [])},
+            "has_available_slots": bool(context["available_slots"])}
 
 
 def communication_prompt_version() -> str:
@@ -231,6 +285,8 @@ def communication_prompt_version() -> str:
         ",".join(sorted(RESPONSE_CODES)),
         ",".join(sorted(SAFE_STEP_TITLES)),
         inspect.getsource(build_communication_context),
+        inspect.getsource(provider_context),
+        inspect.getsource(next_action),
         inspect.getsource(communication_template),
         inspect.getsource(validate_communication_draft),
         inspect.getsource(validate_communication_style),
@@ -239,8 +295,9 @@ def communication_prompt_version() -> str:
     return f"{COMMUNICATION_SCHEMA_VERSION}-{hashlib.sha256(policy.encode()).hexdigest()[:16]}"
 
 
-def communication_context_hash(route: Route, response_code: str = "") -> str:
-    context = build_communication_context(route, response_code)
+def communication_context_hash(route: Route, response_code: str = "", *, context=None) -> str:
+    if context is None:
+        context = build_communication_context(route, response_code)
     # IDs stay inside the server digest to detect replacement by an equally timed slot.
     state = {
         "policy_version": communication_prompt_version(),
@@ -468,7 +525,38 @@ def validate_communication_draft(payload: Mapping[str, Any], context: Mapping[st
         raise ScriptValidationError("Unverified local name token")
     if _PLACEHOLDER.search(" ".join((cleaned["scenario"], cleaned["goal"], cleaned["opening"]))):
         raise ScriptValidationError("Names require confirmed identity")
-    _check_spoken_dates(all_fields, context)
+    _check_spoken_dates(all_fields, {**context, "available_slots": []} if "next_action" in context else context)
+    if re.search(r"\b(?:мрт|кт|узи|экг|рентген\w*|биопси\w*|гастроскоп\w*|"
+                 r"результат\w*\s+(?:готов\w*|получен\w*|показал\w*|в норме)|"
+                 r"обследовани\w*\s+(?:показал\w*|выявил\w*)|сегодня|завтра|послезавтра|"
+                 r"понедельник\w*|вторник\w*|среду|четверг\w*|пятниц\w*|суббот\w*|воскресень\w*)\b", text):
+        raise ScriptValidationError("Unverified procedure, result or relative day")
+    title = (context.get("next_step") or {}).get("title")
+    if re.search(r"\b(?:назначен\w*|назначил\w*|рекомендован\w*|рекомендовал\w*)\b", spoken):
+        generic_interval = context.get("confirmed_relative_interval") and re.search(
+            r"\b(?:шаг|визит|при[её]м)\s+рекомендован\s+через\b", spoken)
+        if (title not in SAFE_STEP_TITLES and not generic_interval) or re.search(r"\b(?:операци\w*|процедур\w*|осмотр\w*)\b", spoken):
+            raise ScriptValidationError("Unverified appointment")
+    if re.search(r"\bповторн\w+\s+(?:при[её]м\w*|визит\w*|консультаци\w*)", spoken) and title != "Повторный приём":
+        raise ScriptValidationError("Unverified repeat visit")
+    if re.search(r"\b(?:вы согласились|вы подтвердили|вы выбрали|мы договорились|спасибо за согласие)\b", spoken):
+        raise ScriptValidationError("No response code proves a booking agreement")
+    if "next_action" in context:
+        response = context.get("response_code")
+        if response == "refused_visit" and re.search(r"предлож\w*|подбер\w*|запиш\w*|расписани\w*", spoken):
+            raise ScriptValidationError("Do not press for booking after refusal")
+        if response == "needs_doctor" and not re.search(r"специалист\w*|врач\w*|доктор\w*", spoken):
+            raise ScriptValidationError("A medical question needs a handoff")
+        if response == "already_booked" and not re.search(r"свер\w*|провер\w*|уточн\w*", spoken):
+            raise ScriptValidationError("Self-reported booking requires verification")
+        if re.search(r"\b(?:вам|вас)\s+(?:назнач\w*|рекоменд\w*)", spoken):
+            if not title or title not in SAFE_STEP_TITLES or title.casefold() not in spoken:
+                raise ScriptValidationError("Unsupported service claim")
+        # A generated draft never needs to quote a slot. Exact options stay in the local schedule.
+        if re.search(r"\b(?:есть|нашлось|доступн\w*|свободн[оыа])\s+(?:свободн\w*\s+)?(?:слот\w*|окн\w*|окош\w*|мест\w*|время)\b", spoken) and not context.get("available_slots"):
+            raise ScriptValidationError("No verified availability")
+        if _TIME.search(spoken) and not context.get("scheduled_visit_at"):
+            raise ScriptValidationError("No confirmed booking time")
     intervals = list(re.finditer(r"\bчерез\s+(\d+|один|одну|два|две|три|четыре|пять)\s*(дн\w*|недел\w*|месяц\w*)", spoken))
     all_relative = list(re.finditer(r"\bчерез\b[^.!?;,]{0,30}\b(?:дн\w*|недел\w*|месяц\w*)", spoken))
     if len(all_relative) != len(intervals) or re.search(r"\b(?:на|к)\s+следующ\w+\s+(?:неделе|месяце)\b", spoken):
@@ -561,22 +649,41 @@ def validate_communication_style(draft: Mapping[str, Any], context: Mapping[str,
         raise ScriptValidationError("Patient's response is not reflected")
 
 
-def communication_template(response_code: str = "") -> dict[str, Any]:
+def communication_template(response_code: str = "", context=None) -> dict[str, Any]:
     """A visible fallback, never presented as a provider result."""
     continuation = {
         "no_suitable_time": "Подскажите, какое время вам удобнее? Я проверю новые варианты.",
-        "already_booked": "Спасибо. Я проверю организационные данные записи; подтверждение выполнения — отдельно.",
+        "already_booked": "Спасибо, что сообщили. Я сверю запись с расписанием.",
         "examined_elsewhere": "Спасибо. Передам сведения ответственному сотруднику для проверки подтверждения этапа.",
         "callback": "Когда вам будет удобно, чтобы мы связались повторно?",
         "refused_visit": "Спасибо, я зафиксирую ваш ответ и передам его ответственному сотруднику.",
         "reschedule_requested": "Уточните, какое время вам подходит. Я проверю доступные варианты переноса.",
         "needs_doctor": "Я передам вопрос медицинскому специалисту. Когда удобнее получить обратную связь?",
         "other_organisational": "Спасибо, я передам ваше пожелание ответственному сотруднику.",
-    }.get(response_code, "Подскажите, удобно ли обсудить следующий организационный шаг?")
+    }.get(response_code, "Подскажите, удобно ли сейчас поговорить о записи?")
+    if context and not response_code:
+        history = context["previous_contact_outcomes"]
+        previous = history[0] if history else ""
+        if previous == "callback":
+            continuation = "Вы просили перезвонить. Сейчас удобно поговорить?"
+        elif previous == "no_suitable_time" and context["next_step_booking_state"] != "scheduled":
+            continuation = "В прошлый раз время не подошло. Какие дни вам удобнее?"
+        elif previous == "needs_doctor":
+            continuation = "В прошлый раз у вас был вопрос к специалисту. Он ещё актуален?"
+        elif previous in {"refused_visit", "declined"}:
+            continuation = "Можно ли сейчас продолжить разговор? Если нет, я не буду вас задерживать."
+        elif previous == "already_booked":
+            continuation = "Вы сообщали о записи. Удобно сейчас сверить информацию?"
+        elif previous == "examined_elsewhere":
+            continuation = "Спасибо за переданные ранее сведения. Удобно уточнить, как связаться с ответственным сотрудником?"
+        elif context["next_step_booking_state"] == "scheduled":
+            continuation = "У вас есть запись. Подскажите, удобно ли вам назначенное время?"
+        elif context["next_step_booking_state"] == "missed":
+            continuation = "Вижу, что визит не состоялся. Удобно обсудить другое время?"
     return {
         "scenario": "Организационный звонок", "goal": "Согласовать следующий шаг",
         "opening": "Здравствуйте! Я администратор клиники. Прежде чем продолжить, помогите подтвердить вашу личность.",
         "questions": [continuation],
-        "offer": "Я проверю доступные организационные варианты и предложу их для согласования.",
-        "closing": "Спасибо за ответ. Я зафиксирую согласованное действие.",
+        "offer": "Если потребуется, я уточню информацию у коллег.",
+        "closing": "Спасибо за ответ.",
     }
