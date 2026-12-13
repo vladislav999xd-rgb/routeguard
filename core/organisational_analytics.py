@@ -111,14 +111,12 @@ def _contacted_steps(steps, journeys, reached):
 def _financial_metrics(workspace, steps, available, contacts, days):
     demo = workspace.kind == Workspace.Kind.DEMO
     prices = defaultdict(list)
-    if not demo:
-        for price in ServicePrice.objects.filter(service__workspace=workspace).order_by("-valid_from"):
-            prices[price.service_id].append(price)
+    for price in ServicePrice.objects.filter(service__workspace=workspace).order_by("-valid_from"):
+        prices[price.service_id].append(price)
 
     def cost(step, day):
-        if demo:
-            return DEMO_PRICES.get(step.service.name)
-        return next((p.amount for p in prices[step.service_id] if p.valid_from <= day), None)
+        default = DEMO_PRICES.get(step.service.name) if demo else None
+        return next((p.amount for p in prices[step.service_id] if p.valid_from <= day), default)
 
     # Real operation timestamps, including those in a simulated workspace.
     end = timezone.localdate()

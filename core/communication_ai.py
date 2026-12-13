@@ -183,6 +183,14 @@ CONTACT_SUMMARIES = {
 }
 
 
+REVIEW_ACTIONS = {
+    "medical_review": "Передайте сроки на медицинскую проверку. Не предлагайте запись до согласования.",
+    "out_of_window": "Запись вне согласованного интервала. Передайте на проверку, не меняйте сроки самостоятельно.",
+    "dependency_conflict": "Проверьте последовательность этапов с ответственным сотрудником до изменения записи.",
+    "attendance_unconfirmed": "Получены сведения о посещении. Запросите подтверждение выполнения у специалиста, не закрывайте этап.",
+}
+
+
 def next_action(context, response_code):
     """Local staff guidance. No command, booking or medical conclusion."""
     history = context["previous_contact_outcomes"]
@@ -196,13 +204,15 @@ def next_action(context, response_code):
         return "Уточните и внесите время повторного звонка."
     if response_code == "needs_doctor" or context["attention_reason"] == "medical_review":
         return "Передайте вопрос медицинскому специалисту. Не меняйте назначения."
+    state = context["next_step_booking_state"]
+    if state in REVIEW_ACTIONS:
+        return REVIEW_ACTIONS[state]
     if response_code == "examined_elsewhere":
         return "Передайте сведения специалисту для проверки. Не закрывайте этап по словам пациента."
     if response_code == "already_booked":
         return "Сверьте запись с расписанием. Не создавайте вторую запись."
     if context["route_status"] != "active" or not context["next_step"]:
         return "Доступного этапа нет. Уточните состояние маршрута у ответственного сотрудника."
-    state = context["next_step_booking_state"]
     if state in {"unknown", "ambiguous", "attended"}:
         return "Сверьте статус посещения с ответственным сотрудником до изменения записи."
     if state == "scheduled" and response_code != "reschedule_requested":
@@ -236,6 +246,10 @@ def build_communication_context(route: Route, response_code: str = "") -> dict[s
     safe_reconciliation = [{**{key: item[key] for key in ("state", "source", "booking_actor")},
                             "starts_at": _local_timestamp(item["starts_at"]), "step_id": item["step_id"]}
                            for item in reconciled]
+    # A blocked step can carry a conflict even when it isn't executable.
+    review = next((item for state in REVIEW_ACTIONS for item in reconciled if item["state"] == state), None)
+    if review:
+        next_step = route.steps.filter(workspace=route.workspace, pk=review["step_id"]).first()
     verified_booking = next((item["starts_at"] for item in safe_reconciliation
                              if next_step and item["step_id"] == next_step.pk and item["state"] == "scheduled"), None)
     next_booking_state = next((item["state"] for item in reconciled
@@ -264,7 +278,7 @@ def build_communication_context(route: Route, response_code: str = "") -> dict[s
         "previous_appointment_outcomes": [row.status for row in appointments[:4]
                                           if row.status in {Appointment.Status.CANCELLED, Appointment.Status.MISSED}],
         "previous_contact_outcomes": contacts,
-        "available_slots": _available_slots(route, next_step),
+        "available_slots": [] if review else _available_slots(route, next_step),
     }
     context["next_action"] = next_action(context, response_code)
     return context
@@ -287,6 +301,7 @@ def communication_prompt_version() -> str:
         inspect.getsource(build_communication_context),
         inspect.getsource(provider_context),
         inspect.getsource(next_action),
+        json.dumps(REVIEW_ACTIONS, sort_keys=True),
         inspect.getsource(communication_template),
         inspect.getsource(validate_communication_draft),
         inspect.getsource(validate_communication_style),
@@ -573,6 +588,9 @@ def validate_communication_draft(payload: Mapping[str, Any], context: Mapping[st
     if re.search(r"\b(?:запись\s+(?:оформлена|создана|перенесена)|место\s+забронировано|(?:я|мы|вас)\s+записа(?:л[аи]|ли)|забронирова\w*|подтвердили\s+(?:время|запись)|перенесли\s+(?:ваш|вашу|вам)\s+(?:при[её]м|запись)|перезаписали|изменили\s+время\s+записи)\b", text):
         raise ScriptValidationError("Booking must be confirmed by a separate action")
     booking_state = context.get("next_step_booking_state", "unknown")
+    if booking_state in REVIEW_ACTIONS and re.search(
+            r"подбер|подобрать|запиш|перенес|перенос|записаться|свободн|расписани|удобн\w* время", spoken):
+        raise ScriptValidationError("Review required before booking")
     if re.search(r"\b(?:вы\s+(?:уже\s+|теперь\s+)?записаны|вас\s+записали|у\s+вас\s+есть\s+запись|запись\s+(?:есть|подтверждена))\b", spoken) and booking_state != "scheduled":
         raise ScriptValidationError("Existing booking is not verified")
     if re.search(r"\b(?:не\s+записал\w*|запис[ьи]\s+(?:(?:на\s+(?:него|не[её]|повторный\s+при[её]м)\s+)?(?:нет|пока\s+нет)|отсутствует|не\s+найден[ао])|нет\s+записи|не\s+вижу\s+(?:подтвержд[её]нной\s+)?записи|пока\s+не\s+записаны|ещ[её]\s+не\s+записал\w*)\b", spoken) and booking_state not in {"missing", "cancelled", "missed"}:
@@ -664,7 +682,9 @@ def communication_template(response_code: str = "", context=None) -> dict[str, A
     if context and not response_code:
         history = context["previous_contact_outcomes"]
         previous = history[0] if history else ""
-        if previous == "callback":
+        if context["next_step_booking_state"] in REVIEW_ACTIONS:
+            continuation = "Мне нужно уточнить сведения у ответственного сотрудника. Удобно будет связаться позже?"
+        elif previous == "callback":
             continuation = "Вы просили перезвонить. Сейчас удобно поговорить?"
         elif previous == "no_suitable_time" and context["next_step_booking_state"] != "scheduled":
             continuation = "В прошлый раз время не подошло. Какие дни вам удобнее?"

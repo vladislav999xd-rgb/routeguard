@@ -44,18 +44,16 @@ def _aware_datetime(value, label, *, required=False):
     return parsed
 
 
-@transaction.atomic
-def record_synthetic_appointment_event(workspace, user, payload):
-    """Explicit, idempotent import of a structured event in an isolated demo.
-
-    A real MIS adapter must have separate authentication, patient identity mapping,
-    source verification and deployment approval. Arbitrary clinical text is never
-    accepted here; the allowlist is intentionally narrow.
-    """
-    if workspace.kind != workspace.Kind.DEMO or not getattr(user, "is_authenticated", False):
+def require_demo_import(workspace, user):
+    if (workspace.kind != workspace.Kind.DEMO or not getattr(user, "is_authenticated", False)
+            or not user.is_active or (workspace.expires_at and workspace.expires_at <= timezone.now())):
         raise DomainError("Синтетический источник доступен только в закрытом демопространстве.", status_code=403)
     if not Membership.objects.filter(workspace=workspace, user=user, role=Membership.Role.ADMIN).exists():
         raise DomainError("Импорт синтетических событий доступен администратору демопространства.", status_code=403)
+
+
+def prepare_synthetic_event(workspace, payload):
+    """Validate and resolve the structured event without writes or monitoring."""
     if not isinstance(payload, dict):
         raise DomainError("Ожидается структурированное синтетическое событие.")
     event_uid = _identifier(payload.get("event_uid"), "событие")
@@ -88,6 +86,14 @@ def record_synthetic_appointment_event(workspace, user, payload):
         "assignment_uid": assignment_uid, "service": service, "starts_at": starts_at,
         "state": state, "booking_actor": actor, "observed_at": observed_at,
     }
+    return event_uid, values
+
+
+@transaction.atomic
+def record_synthetic_appointment_event(workspace, user, payload):
+    """Explicit, idempotent import of a structured event in an isolated demo."""
+    require_demo_import(workspace, user)
+    event_uid, values = prepare_synthetic_event(workspace, payload)
     existing = AppointmentFeedEvent.objects.select_for_update().filter(
         workspace=workspace, source=AppointmentFeedEvent.Source.SYNTHETIC, event_uid=event_uid,
     ).first()
@@ -100,8 +106,8 @@ def record_synthetic_appointment_event(workspace, user, payload):
     )
     from .services import audit, monitor_after_write
 
-    affected = Route.objects.filter(workspace=workspace, patient=patient, status=Route.Status.ACTIVE,
-                                    steps__service=service).distinct()
+    affected = Route.objects.filter(workspace=workspace, patient=values["patient"], status=Route.Status.ACTIVE,
+                                    steps__service=values["service"]).distinct()
     for route in affected:
         audit(workspace, route, "synthetic_appointment_event", "Получено синтетическое событие записи", user.username)
         monitor_after_write(workspace, route)

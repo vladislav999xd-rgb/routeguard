@@ -1,0 +1,3 @@
+event_uid;appointment_uid;patient_code;study_uid;step_sequence;assignment_uid;service_name;state;booking_actor;starts_at;observed_at
+DEMO-E001;DEMO-B001;P003;DEMO-P003-STUDY;1;DEMO-A001;Консультация по результатам;scheduled;doctor;2026-01-15T10:00:00+05:00;2026-01-12T09:00:00+05:00
+DEMO-E002;DEMO-B001;P003;DEMO-P003-STUDY;1;DEMO-A001;Консультация по результатам;attended;doctor;2026-01-15T10:00:00+05:00;2026-01-15T11:00:00+05:00

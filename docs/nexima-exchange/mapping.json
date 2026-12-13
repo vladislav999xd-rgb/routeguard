@@ -1,0 +1,10 @@
+{
+  "patient_code": {"TEST-PATIENT-3": "P003"},
+  "study_uid": {"TEST-STUDY-3": "DEMO-P003-STUDY"},
+  "assignment_uid": {"TEST-ORDER-1": "DEMO-A001"},
+  "appointment_uid": {"TEST-BOOKING-1": "DEMO-B001"},
+  "event_uid": {"TEST-LOG-1": "DEMO-E001", "TEST-LOG-2": "DEMO-E002"},
+  "service_name": {"TEST-SVC-1": "Консультация по результатам"},
+  "state": {"TEST-PLANNED": "scheduled", "TEST-VISITED": "attended"},
+  "booking_actor": {"TEST-DOCTOR": "doctor"}
+}

@@ -264,7 +264,7 @@ def coordinator_route(route, *, detail=False):
                            if next_step else None)}
     if detail:
         from .call_assistant import build_call_assistant
-        from .communication_ai import (CONTACT_SUMMARIES, build_communication_context,
+        from .communication_ai import (CONTACT_SUMMARIES, REVIEW_ACTIONS, build_communication_context,
                                        communication_context_hash, communication_template, next_action)
         from .appointment_sync import reconcile_route_appointments
         context = build_communication_context(route)
@@ -276,7 +276,7 @@ def coordinator_route(route, *, detail=False):
             code: {"summary": summary, "action": next_action(context, "" if code == "reached" else code)}
             for code, summary in CONTACT_SUMMARIES.items()
         }
-        if context["previous_contact_outcomes"]:
+        if context["previous_contact_outcomes"] or context["next_step_booking_state"] in REVIEW_ACTIONS:
             template = communication_template(context=context)
             assistant.update(template)
             assistant["full_text"] = "\n\n".join((template["opening"], *template["questions"],
