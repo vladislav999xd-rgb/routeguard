@@ -509,7 +509,10 @@ def admin_analytics(request):
     from .organisational_analytics import organisational_snapshot
 
     workspace = require_manager(request)
-    return Response(organisational_snapshot(workspace))
+    period = request.query_params.get("period", "all")
+    if period not in {"all", "7", "30", "90"}:
+        raise DomainError("Выберите период 7, 30, 90 дней или всё время.")
+    return Response(organisational_snapshot(workspace, days=None if period == "all" else int(period)))
 
 
 @api_view(["POST"])

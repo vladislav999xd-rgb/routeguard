@@ -7,6 +7,18 @@ import CurrentDate from './CurrentDate'
 import './admin.css'
 
 type Analytics = {
+  finance: {
+    synthetic: boolean
+    through: string
+    risk_count: number
+    at_risk: string
+    unpriced_risk: number
+    attended: number
+    visit_value: string
+    unpriced_visits: number
+    funnel: Record<'detected' | 'contacted' | 'booked' | 'attended', number>
+    trend: { period: string; detected: number; booked: number; attended: number; value: string; unpriced: number }[]
+  }
   as_of: string
   unfinished_routes: number
   overdue_routes: number
@@ -44,7 +56,53 @@ function MetricDetails({ title, rows, labels }: { title: string; rows: Record<st
   return <section className="admin-panel admin-manager-breakdown"><h2>{title}</h2>{entries.length ? entries.map(([code, value]) => <div key={code}><span>{labels[code] || 'Другая организационная причина'}</span><b>{value}</b></div>) : <p>Пока нет событий для расчёта.</p>}</section>
 }
 
+const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', minimumFractionDigits: 0 })
+
+function price(value: string, count: number, missing: number) {
+  return missing && missing === count ? '—' : rubles.format(Number(value))
+}
+
+function FinancialSummary({ data }: { data: Analytics }) {
+  const f = data.finance
+  const stages = { detected: 'Выявлено', contacted: 'Установлен контакт', booked: 'Записано', attended: 'Посещено' }
+  return <>
+    <p className="admin-manager-date"><CalendarDays size={16}/> На {formatDate(data.as_of)} · {f.synthetic ? 'Синтетические цены демо' : 'Прайс-лист услуг'}</p>
+    <div className="admin-manager-metrics">
+      <div className="admin-panel"><small>{metricLabels.unfinished_routes}</small><b>{data.unfinished_routes}</b></div>
+      <div className="admin-panel"><small>{metricLabels.overdue_routes}</small><b>{data.overdue_routes}</b></div>
+      <div className="admin-panel"><small>Услуги под риском</small><b>{f.risk_count}</b></div>
+      <div className="admin-panel"><small>Потенциальная выручка под риском</small><b>{price(f.at_risk, f.risk_count, f.unpriced_risk)}</b>
+        {!!f.unpriced_risk && <small>Без цены — {f.unpriced_risk}</small>}</div>
+    </div>
+    <p className="admin-manager-date">Результаты за выбранный период по {formatDate(f.through)} включительно</p>
+    <div className="admin-manager-metrics">
+      <div className="admin-panel"><small>{metricLabels.restored_appointments}</small><b>{data.restored_appointments}</b></div>
+      <div className="admin-panel"><small>Состоявшиеся повторные посещения</small><b>{f.attended}</b></div>
+      <div className="admin-panel"><small>Стоимость возвращённых посещений</small><b>{price(f.visit_value, f.attended, f.unpriced_visits)}</b>
+        {!!f.unpriced_visits && <small>Без цены — {f.unpriced_visits}</small>}</div>
+      <div className="admin-panel"><small>{metricLabels.restored_routes}</small><b>{data.restored_routes}</b></div>
+    </div>
+    <p className="admin-manager-date">Суммы рассчитаны по известным ценам. Оплата и дополнительный доход от работы системы не подтверждены.</p>
+    <div className="admin-manager-grid">
+      <section className="admin-panel admin-manager-breakdown"><h2>Воронка возврата</h2>
+        {(Object.keys(stages) as (keyof typeof stages)[]).map(key =>
+          <div key={key}><span>{stages[key]}</span><b>{f.funnel[key]}</b></div>)}
+        <p>Только этапы, последовательно прошедшие указанные стадии в выбранный период. Контакт фиксируется по маршруту.</p>
+      </section>
+      <section className="admin-panel manager-trend"><h2>Динамика возвратов</h2>
+        {f.trend.length ? <div tabIndex={0}><table><thead><tr><th>Период</th><th>Выявлено</th><th>Записано</th><th>Посещено</th><th>Стоимость</th></tr></thead>
+          <tbody>{f.trend.map(row => <tr key={row.period}>
+            <th scope="row">{row.period.split('-').reverse().join('.')}</th><td>{row.detected}</td><td>{row.booked}</td><td>{row.attended}</td>
+            <td>{price(row.value, row.attended, row.unpriced)}{row.unpriced > 0 && <small> Без цены — {row.unpriced}</small>}</td>
+          </tr>)}</tbody></table></div> : <p>За период событий нет.</p>}
+        <p>Показаны даты с событиями. Каждое событие относится к своей дате, даже если предыдущая стадия была раньше выбранного периода.</p>
+      </section>
+    </div>
+  </>
+}
+
 function Dashboard() {
+  const [period, setPeriod] = useState('all')
   const [data, setData] = useState<Analytics | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -53,19 +111,26 @@ function Dashboard() {
     const controller = new AbortController()
     setLoading(true)
     setError('')
-    api<Analytics>('/admin/analytics/', { signal: controller.signal }).then((result) => { setData(result); setLoading(false) }).catch((reason) => {
+    api<Analytics>('/admin/analytics/' + (period === 'all' ? '' : '?period=' + period), { signal: controller.signal }).then((result) => {
+      if (controller.signal.aborted) return
+      setData(result)
+      setLoading(false)
+    }).catch((reason) => {
       if (controller.signal.aborted) return
       setError((reason as Error).message)
       setLoading(false)
     })
     return () => controller.abort()
-  }, [version])
+  }, [version, period])
   return <><div className="admin-heading"><h1>Аналитика маршрутов</h1><p>Организационные показатели по подтверждённым данным рабочего пространства</p></div>
+    <label className="admin-manager-date">Период событий <select value={period} onChange={event => setPeriod(event.target.value)}>
+      <option value="all">Всё время</option>{[7, 30, 90].map(days => <option key={days} value={days}>Последние {days} дней</option>)}
+    </select></label>
     {loading ? <div className="admin-state" role="status">Загрузка показателей…</div> : error ? <div className="admin-state admin-error" role="alert"><b>Не удалось загрузить показатели</b><p>{error}</p><button onClick={() => setVersion((value) => value + 1)}>Повторить</button></div> : data && <>
-      <p className="admin-manager-date"><CalendarDays size={16}/> На {formatDate(data.as_of)}. Повторная запись и завершение маршрута считаются отдельно.</p>
-      <div className="admin-manager-metrics">{(['unfinished_routes','overdue_routes','restored_appointments','restored_routes'] as const).map((code) => <div className="admin-panel" key={code}><small>{metricLabels[code]}</small><b>{data[code]}</b></div>)}</div>
+      <FinancialSummary data={data}/>
       <div className="admin-manager-grid"><MetricDetails title="Причины внимания" rows={data.attention_reasons} labels={reasonLabels}/><MetricDetails title="Результаты контактов" rows={data.contact_outcomes} labels={contactLabels}/></div>
-      <section className="admin-panel admin-manager-method"><h2>Как рассчитаны показатели</h2>{Object.entries(data.definitions).map(([code, definition]) => <div key={code}><b>{metricLabels[code] || definitionLabels[code] || code}</b><p>{definition}</p></div>)}<p>Потенциальная выручка здесь не рассчитывается: организационное восстановление маршрута само по себе не подтверждает финансовый результат.</p></section>
+      <section className="admin-panel admin-manager-method"><h2>Как рассчитаны показатели</h2>{Object.entries(data.definitions).map(([code, definition]) => <div key={code}><b>{metricLabels[code] || definitionLabels[code] || code}</b><p>{definition}</p></div>)}
+        <p>Под риском учитываем обязательные этапы активных маршрутов после отмены или неявки без новой записи по текущей цене. Для посещений берём цену на дату визита. Каждый этап учитывается один раз в каждом показателе.</p></section>
     </>}
   </>
 }

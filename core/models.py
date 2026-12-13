@@ -128,6 +128,19 @@ class Service(models.Model):
         constraints = [models.UniqueConstraint(fields=["workspace", "name"], name="uq_service_name_workspace")]
 
 
+class ServicePrice(models.Model):
+    """Rouble price effective from a clinic calendar date, scoped through the service."""
+    service = models.ForeignKey(Service, on_delete=models.CASCADE, related_name="prices")
+    valid_from = models.DateField()
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["service", "valid_from"], name="uq_service_price_date"),
+            models.CheckConstraint(condition=Q(amount__gte=0), name="service_price_nonnegative"),
+        ]
+
+
 class Facility(models.Model):
     workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="facilities")
     name = models.CharField(max_length=160)

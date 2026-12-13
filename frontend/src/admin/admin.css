@@ -102,3 +102,11 @@
 
 .admin-appointment-state{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.admin-appointment-actions{display:flex;gap:6px;flex-wrap:wrap}.admin-appointment-actions .admin-outline{padding:6px 9px;font-size:12px}
 @media(max-width:760px){.admin-card-primary .admin-list-row{align-items:flex-start;flex-direction:column}.admin-appointment-state{width:100%;justify-content:space-between}}
+.admin-manager-metrics .admin-panel b{overflow-wrap:anywhere;font-size:clamp(20px,2vw,32px)}
+.admin-manager-date select{border:1px solid var(--admin-line);border-radius:8px;padding:8px;background:white;color:inherit}
+.manager-trend{min-width:0}
+.manager-trend>div{overflow:auto;max-height:300px}
+.manager-trend table{width:100%;font-size:13px;border-collapse:collapse;white-space:nowrap}
+.manager-trend :is(td,th){padding:10px 6px;text-align:right;border-bottom:1px solid var(--admin-line)}
+.manager-trend th:first-child{text-align:left}
+.manager-trend p,.admin-manager-breakdown p{font-size:13px;color:var(--admin-muted)}

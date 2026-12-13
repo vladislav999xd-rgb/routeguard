@@ -8,7 +8,8 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from core.demo import create_demo_workspace
-from core.models import Appointment, AppointmentFeedEvent, ContactResult, Membership, Route, RouteStep, ScheduleSlot
+from core.models import (Appointment, AppointmentFeedEvent, ContactResult, Membership, Route,
+                         RouteStep, ScheduleSlot, ServicePrice, Workspace)
 from core.organisational_analytics import organisational_snapshot
 
 
@@ -40,6 +41,8 @@ class OrganisationalAnalyticsTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["as_of"], workspace.demo_date.isoformat())
         self.assertNotIn("patient", str(response.data).lower())
+        self.assertEqual(client.get("/api/admin/analytics/?period=7").data["finance"]["days"], 7)
+        self.assertEqual(client.get("/api/admin/analytics/?period=12").status_code, 400)
         client.force_authenticate(coordinator)
         self.assertEqual(client.get("/api/admin/analytics/").status_code, 403)
 
@@ -72,3 +75,78 @@ class OrganisationalAnalyticsTests(TestCase):
         done = organisational_snapshot(workspace)
         self.assertEqual(done["restored_appointments"], 1)
         self.assertEqual(done["restored_routes"], 1)
+
+
+class FinancialAnalyticsTests(TestCase):
+    def setUp(self):
+        self.workspace = create_demo_workspace()
+        self.route = Route.objects.get(workspace=self.workspace, patient__code="P003")
+        self.step = self.route.steps.get()
+        self.now = timezone.now()
+
+    def event(self, uid, state, days):
+        AppointmentFeedEvent.objects.create(
+            workspace=self.workspace, patient=self.route.patient, service=self.step.service,
+            step=self.step, appointment_uid=uid, event_uid=f"{uid}-{state}-{days}",
+            state=state, observed_at=self.now - timedelta(days=days))
+
+    def snapshot(self, days=None):
+        return organisational_snapshot(self.workspace, days=days)["finance"]
+
+    def test_demo_risk_then_recovery_and_duplicate_confirmation(self):
+        base = self.snapshot()
+        self.assertTrue(base["synthetic"])
+        self.event("old", "missed", 5)
+        loss = self.snapshot()
+        self.assertEqual(loss["risk_count"], base["risk_count"] + 1)
+        self.assertEqual(loss["unpriced_risk"], 0)
+        self.assertGreater(float(loss["at_risk"]), float(base["at_risk"]))
+        contact = ContactResult.objects.create(workspace=self.workspace, route=self.route, outcome="reached")
+        ContactResult.objects.filter(pk=contact.pk).update(created_at=self.now - timedelta(days=4))
+        self.event("new", "scheduled", 3)
+        booked = self.snapshot()
+        self.assertEqual(booked["at_risk"], base["at_risk"])
+        self.assertEqual(booked["attended"], 0)
+        self.event("new", "attended", 2)
+        self.event("new", "attended", 1)
+        result = self.snapshot(7)
+        self.assertEqual(result["funnel"], dict(detected=base["funnel"]["detected"] + 1,
+                                                contacted=1, booked=1, attended=1))
+        self.assertEqual(result["attended"], 1)
+        self.assertEqual(sum(row["attended"] for row in result["trend"]), 1)
+
+    def test_dated_price_and_independent_period_totals(self):
+        self.workspace.kind = Workspace.Kind.PERSISTENT
+        self.workspace.save(update_fields=["kind"])
+        self.event("old", "cancelled", 10)
+        self.event("new", "scheduled", 9)
+        self.event("new", "attended", 2)
+        self.assertEqual(self.snapshot()["unpriced_visits"], 1)
+        self.assertEqual(sum(row["unpriced"] for row in self.snapshot()["trend"]), 1)
+        for days, price in [(3, "1500.55"), (1, "2600.00")]:
+            ServicePrice.objects.create(service=self.step.service,
+                valid_from=timezone.localdate(self.now) - timedelta(days=days), amount=price)
+        result = organisational_snapshot(self.workspace, days=7)
+        self.assertEqual(result["restored_appointments"], 0)
+        self.assertEqual(result["finance"]["visit_value"], "1500.55")
+        self.assertEqual(result["finance"]["unpriced_visits"], 0)
+        self.assertEqual(self.snapshot(30)["funnel"]["booked"], 0)
+        self.assertEqual(organisational_snapshot(self.workspace, days=30)["restored_appointments"], 1)
+
+    def test_correction_is_not_a_return(self):
+        base = self.snapshot()
+        self.event("same", "missed", 2)
+        self.event("same", "attended", 1)
+        self.assertEqual(self.snapshot()["attended"], 0)
+        self.assertEqual(self.snapshot()["risk_count"], base["risk_count"])
+
+    def test_explicit_reschedule_without_successful_contact(self):
+        self.event("same", "missed", 4)
+        contact = ContactResult.objects.create(workspace=self.workspace, route=self.route, outcome="no_answer")
+        ContactResult.objects.filter(pk=contact.pk).update(created_at=self.now - timedelta(days=3))
+        self.event("same", "rescheduled", 2)
+        self.event("same", "attended", 1)
+        result = organisational_snapshot(self.workspace)
+        self.assertEqual(result["restored_appointments"], 1)
+        self.assertEqual(result["finance"]["attended"], 1)
+        self.assertEqual(result["finance"]["funnel"]["contacted"], 0)
