@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from pathlib import Path
+import hashlib
 import re
 import uuid
 
@@ -692,6 +693,51 @@ BOOKING_REVIEWS = {
     ContactResult.Outcome.ALREADY_BOOKED: "Сверить сообщение пациента о существующей записи",
     ContactResult.Outcome.RESCHEDULE_REQUESTED: "Проверить запрос на перенос посещения",
 }
+
+
+def slot_revision(slot):
+    fields = (slot.pk, slot.service_id, slot.specialist_id, slot.facility_id, slot.starts_at.isoformat())
+    return hashlib.sha256(repr(fields).encode()).hexdigest()
+
+
+def call_booking_step(route, context):
+    """Offer only the same required, executable step described in the call."""
+    if route.status != Route.Status.ACTIVE or context["next_step_booking_state"] not in {"missing", "missed", "cancelled"}:
+        return None
+    return next((step for step in executable_steps(route) if step.required), None)
+
+
+@transaction.atomic
+def book_during_call(workspace, route_id, user, payload, key):
+    from .communication_ai import build_communication_context, communication_context_hash
+
+    if (not key or len(key) > 100 or payload.get("confirmed") is not True
+            or payload.get("outcome") != ContactResult.Outcome.SLOT_AGREED
+            or any(type(payload.get(field)) is not int or not 0 < payload[field] < 2**63
+                   for field in ("step_id", "slot_id"))):
+        raise DomainError("Подтвердите выбранное время и результат звонка.")
+    step_id, slot_id = payload["step_id"], payload["slot_id"]
+    route = Route.objects.select_for_update().get(workspace=workspace, pk=route_id)
+    action = f"call_booking:{route.pk}:{user.pk}"
+    previous = ActionKey.objects.filter(workspace=workspace, action=action, key=key).first()
+    if previous:
+        if (previous.response["step_id"], previous.response["slot_id"]) != (step_id, slot_id):
+            raise DomainError("Этот звонок уже завершён с другой записью.", status_code=409)
+        return previous.response
+    context = build_communication_context(route)
+    step = call_booking_step(route, context)
+    if (not step or step.pk != step_id or
+            payload.get("context_hash") != communication_context_hash(route, context=context)):
+        raise DomainError("Маршрут изменился. Откройте карточку заново.", status_code=409)
+    slot = ScheduleSlot.objects.select_for_update().filter(workspace=workspace, pk=slot_id).first()
+    if not slot or payload.get("slot_revision") != slot_revision(slot):
+        raise DomainError("Расписание изменилось. Выберите время заново.", status_code=409)
+    # Both commands share this transaction. A lost slot rolls back contact, tasks and audit.
+    contact = save_contact(workspace, route_id, ContactResult.Outcome.SLOT_AGREED, "", None, user)
+    booking = book_slot(workspace, step_id, slot_id, user)
+    result = {**booking, "id": contact.pk, "step_id": step_id, "slot_id": slot_id}
+    ActionKey.objects.create(workspace=workspace, action=action, key=key, response=result)
+    return result
 
 
 @transaction.atomic

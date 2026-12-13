@@ -267,7 +267,9 @@ def coordinator_route(route, *, detail=False):
         from .communication_ai import (CONTACT_SUMMARIES, REVIEW_ACTIONS, build_communication_context,
                                        communication_context_hash, communication_template, next_action)
         from .appointment_sync import reconcile_route_appointments
+        from .services import call_booking_step
         context = build_communication_context(route)
+        booking_step = call_booking_step(route, context)
         # This template is reconstructed below without raw step/task/contact text.
         assistant = build_call_assistant(route)
         assistant = {key: assistant[key] for key in ("scenario", "goal", "opening", "questions", "offer", "closing", "full_text", "disclaimer")}
@@ -292,6 +294,7 @@ def coordinator_route(route, *, detail=False):
                         "message": "Организационное действие", "occurred_at": item.occurred_at,
                         "demo_date": item.demo_date} for item in route.events.all()],
             "comments": [], "call_assistant": assistant,
+            "call_booking_step_id": booking_step.pk if booking_step else None,
             "contact": coordinator_contact(route.patient),
             "communication_context_hash": communication_context_hash(route, context=context),
             "appointment_reconciliation": reconcile_route_appointments(route.workspace, route.pk)["steps"],

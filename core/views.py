@@ -224,7 +224,7 @@ def admin_patients(request):
         raise DomainError("Неизвестный фильтр статуса.")
     if priority_filter not in {"all", "high", "medium", "low", "none"}:
         raise DomainError("Неизвестный фильтр приоритета.")
-    if booking_filter not in {"all", "scheduled", "missing", "missed"}:
+    if booking_filter not in {"all", "scheduled", "missing", "missed", "cancelled"}:
         raise DomainError("Неизвестный фильтр записи.")
     if sort not in {"alpha", "deadline", "priority"}:
         raise DomainError("Неизвестный порядок сортировки.")
@@ -240,8 +240,6 @@ def admin_patients(request):
         "attention": sum(row._operational_info["requires_attention"] for row in patients),
         "completed": sum(row._operational_info["status"] == Route.Status.COMPLETED for row in patients),
     }
-    priority_facets = {value: sum(row._operational_info["priority"]["category"] == value for row in patients)
-                       for value in ("high", "medium", "low", "none")}
     def has_booking(row, target):
         return any(appointment.status == target for route in row.routes.all()
                    for step in route.steps.all() for appointment in step.appointments.all())
@@ -251,16 +249,20 @@ def admin_patients(request):
         patients = [row for row in patients if row._operational_info["requires_attention"]]
     elif status_filter == "completed":
         patients = [row for row in patients if row._operational_info["status"] == Route.Status.COMPLETED]
-    if priority_filter != "all":
-        patients = [row for row in patients if row._operational_info["priority"]["category"] == priority_filter]
     if booking_filter == "scheduled":
         patients = [row for row in patients if has_booking(row, Appointment.Status.SCHEDULED)]
     elif booking_filter == "missing":
         patients = [row for row in patients if not has_booking(row, Appointment.Status.SCHEDULED)]
+    elif booking_filter == "cancelled":
+        patients = [row for row in patients if has_booking(row, Appointment.Status.CANCELLED)]
     elif booking_filter == "missed":
         patients = [row for row in patients if has_booking(row, Appointment.Status.MISSED)]
     if assignee_filter != "all":
         patients = [row for row in patients if any(route.assignee_id == int(assignee_filter) for route in row.routes.all())]
+    priority_facets = {value: sum(row._operational_info["priority"]["category"] == value for row in patients)
+                       for value in ("high", "medium", "low", "none")}
+    if priority_filter != "all":
+        patients = [row for row in patients if row._operational_info["priority"]["category"] == priority_filter]
     name_key = lambda row: (row.full_name.casefold(), row.code, row.id)
     if sort == "deadline":
         patients.sort(key=lambda row: (row._operational_info["due_date"] is None,
@@ -491,7 +493,10 @@ def admin_schedule(request):
         queryset = queryset.filter(status=status)
     if request.query_params.get("available") == "1":
         queryset = queryset.filter(status=ScheduleSlot.Status.FREE, starts_at__gt=workspace.reference_now())
-    return Response([coordinator_slot(row) for row in queryset.order_by("starts_at", "id")[:240]])
+    from .services import slot_revision
+
+    return Response([{**coordinator_slot(row), "revision": slot_revision(row)}
+                     for row in queryset.order_by("starts_at", "id")[:240]])
 
 
 @api_view(["GET"])
@@ -859,6 +864,16 @@ def route_comment(request, route_id):
 def route_contact(request, route_id):
     workspace = get_workspace(request)
     get_object_or_404(Route, pk=route_id, workspace=workspace)
+    if "slot_id" in request.data or "step_id" in request.data:
+        from .services import book_during_call
+
+        if not is_front_desk(request, workspace):
+            raise DomainError("Доступно только администратору-координатору.", status_code=403)
+        if set(request.data) != {"outcome", "step_id", "slot_id", "confirmed", "context_hash", "slot_revision"}:
+            raise DomainError("Некорректные параметры записи.")
+        result = book_during_call(workspace, route_id, request.user, request.data,
+                                  request.headers.get("Idempotency-Key", ""))
+        return Response(result, status=201)
     if is_front_desk(request, workspace):
         if request.data.get("note", "") != "":
             raise DomainError("Свободный текст недоступен для этой роли.", status_code=403)
