@@ -6,6 +6,7 @@ from . import knowledge_views
 
 urlpatterns = [
     path("admin/dashboard/", views.admin_dashboard),
+    path("admin/courses/", views.admin_courses),
     path("admin/patients/", views.admin_patients),
     path("admin/patients/<int:patient_id>/", views.admin_patient_detail),
     path("admin/patients/<int:patient_id>/contact/", views.admin_patient_contact),

@@ -10,10 +10,12 @@ from .appointment_sync import (
     _step_for_event, prepare_synthetic_event, record_synthetic_appointment_event, require_demo_import,
 )
 from .exceptions import DomainError
+from .courses import FIELDS as COURSE_FIELDS, _import_courses
 from .models import AppointmentFeedEvent, RouteStep, Service, ServicePrice, Workspace
 
 
 COLUMNS = {
+    "courses": COURSE_FIELDS,
     "events": ("event_uid", "appointment_uid", "patient_code", "study_uid", "step_sequence",
                "assignment_uid", "service_name", "state", "booking_actor", "starts_at", "observed_at"),
     "prices": ("service_name", "valid_from", "amount"),
@@ -74,6 +76,8 @@ def import_demo_rows(workspace, user, kind, rows, *, apply=False):
     require_demo_import(workspace, user)
     if kind not in COLUMNS or not 1 <= len(rows) <= MAX_ROWS:
         raise DomainError("Ожидается от 1 до 1000 строк одного типа.")
+    if kind == "courses":
+        return _import_courses(workspace, user, rows, apply)
     errors, changes = [], []
     seen, bookings, instants, assignments = {}, {}, set(), {}
     duplicates = 0

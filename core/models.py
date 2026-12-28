@@ -196,6 +196,18 @@ class Route(models.Model):
         ]
 
 
+class CoursePlan(models.Model):
+    """One explicit, ordered synthetic course per route. Never infer one from service names."""
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE)
+    route = models.OneToOneField(Route, related_name="course", on_delete=models.CASCADE)
+    source_uid = models.CharField(max_length=64)
+    initial_plan = models.JSONField()
+    check_dates = models.JSONField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["workspace", "source_uid"], name="uq_course_source")]
+
+
 class RouteStep(models.Model):
     def prerequisites_met(self):
         return self.status == self.Status.COMPLETED and (

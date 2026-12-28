@@ -270,6 +270,12 @@ def coordinator_route(route, *, detail=False):
         from .services import call_booking_step
         context = build_communication_context(route)
         booking_step = call_booking_step(route, context)
+        course = getattr(route, "course", None)
+        if course and course.workspace_id == route.workspace_id and route.workspace.kind == "demo":
+            value["course_progress"] = {
+                "done": sum(s.prerequisites_met() for s in required if s.status != "cancelled"),
+                "total": sum(s.status != "cancelled" for s in required),
+            }
         # This template is reconstructed below without raw step/task/contact text.
         assistant = build_call_assistant(route)
         assistant = {key: assistant[key] for key in ("scenario", "goal", "opening", "questions", "offer", "closing", "full_text", "disclaimer")}

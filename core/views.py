@@ -163,6 +163,18 @@ def patient_queryset(workspace):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+def admin_courses(request):
+    from .courses import course_board
+    workspace = get_workspace(request)
+    if workspace.kind != Workspace.Kind.DEMO:
+        raise DomainError("Доступно только в демонстрационном пространстве.", status_code=403)
+    if is_front_desk(request, workspace):
+        return Response(course_board(workspace))
+    return Response(course_board(require_manager(request), manager=True))
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
 def admin_dashboard(request):
     workspace = require_front_desk(request)
     priority_filter = request.query_params.get("priority", "all")

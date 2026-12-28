@@ -82,14 +82,27 @@ def monitor_route(workspace, route_id):
             for item in reconcile_route_appointments(workspace, route.pk)["steps"]
         }
     steps = list(route.steps.filter(workspace=workspace).order_by("sequence")) if route.status == Route.Status.ACTIVE else []
+    contact = route.contacts.filter(workspace=workspace).order_by("-created_at", "-id").first()
+    course = getattr(route, "course", None)
     for step in steps:
         reason = _step_reason(workspace, route, step, now, appointment_states.get(step.pk))
+        if course and course.workspace_id == workspace.pk and reason in {
+            "no_booking", "no_slot", "overdue", "due_soon", "missed", "cancelled",
+        }:
+            from .courses import course_decision
+            group, _ = course_decision(appointment_states[step.pk], course.check_dates[step.sequence-1],
+                                       step.sequence > 1, contact, route.patient, now)
+            if group == "hold" or (contact and contact.outcome == "callback" and contact.callback_at):
+                continue
+            if group == "review":
+                if contact and contact.outcome in {*BOOKING_REVIEWS, "needs_doctor", "examined_elsewhere", "no_answer"}:
+                    continue
+                reason = "appointment_review"
         if not reason:
             continue
         latest = step.appointments.filter(workspace=workspace).order_by("-created_at", "-id").first()
         state = f"step:{step.pk}:{reason}:{step.due_date}:{latest.pk if latest else 0}"
         events.append((reason, state, step))
-    contact = route.contacts.filter(workspace=workspace).order_by("-created_at", "-id").first()
     if route.status == Route.Status.ACTIVE and contact and contact.outcome == ContactResult.Outcome.CALLBACK and contact.callback_at and contact.callback_at <= now:
         events.append(("callback", f"contact:{contact.pk}", None))
     results = []

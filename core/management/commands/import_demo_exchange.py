@@ -63,6 +63,9 @@ def read_rows(path, kind, mapping=None):
             rows = list(islice(csv.reader(stream, delimiter=delimiter, strict=True), MAX_ROWS + 2))
     elif path.suffix.lower() == ".xlsx":
         rows = list(islice(_xlsx(path), MAX_ROWS + 2))
+    elif kind == "courses" and path.suffix.lower() == ".html":
+        from core.course_documents import read_course_document
+        rows = read_course_document(path)
     else:
         raise CommandError("Допустимы CSV и XLSX.")
     if not rows or tuple(rows[0]) != COLUMNS[kind]:

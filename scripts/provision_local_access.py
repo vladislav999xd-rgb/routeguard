@@ -48,6 +48,14 @@ def main() -> None:
         User = get_user_model()
         owner = User.objects.get(username="comanda")
         workspace = Membership.objects.get(user=owner, role=Membership.Role.ADMIN).workspace
+        if os.getenv("MM_LOCAL_COURSES") == "1":
+            from core.demo_exchange import import_demo_rows
+            from core.management.commands.import_demo_exchange import read_rows
+
+            rows = read_rows(ROOT / "docs/nexima-exchange/courses.csv", "courses")
+            report = import_demo_rows(workspace, owner, "courses", rows, apply=True)
+            if report["errors"]:
+                raise SystemExit("Course import failed. Check the synthetic plan and demo workspace.")
 
         for username, role in (
             ("comanda", Membership.Role.ADMIN),
