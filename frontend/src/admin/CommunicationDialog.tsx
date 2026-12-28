@@ -27,6 +27,7 @@ type Script = {
 }
 
 type RouteForCall = {
+  course_progress?: {done:number; total:number}
   id: number
   patient_name: string
   patient_code: string
@@ -195,7 +196,11 @@ export default function CommunicationDialog({ route, close, onSaved, aiAvailable
   const greeting = 'Здравствуйте! Это администратор клиники. Вам удобно сейчас говорить?'
   const aiDraft = !script?.stale && script?.source === 'provider_draft'
   const lastOutcome = contacts[0]?.outcome
-  const reason = step && step.service_name !== 'Организационный этап'
+  const reason = route.course_progress && step
+    ? route.course_progress.done > 0
+      ? 'Звоню по поводу продолжения курса. У нас отмечено '+route.course_progress.done+' из '+route.course_progress.total+' посещений. На следующий сеанс записи пока нет.'
+      : 'Звоню по поводу начала курса. На первый сеанс записи пока нет.'
+    : step && step.service_name !== 'Организационный этап'
     ? 'Звоню по поводу записи на услугу «'+step.service_name+'».'
     : 'Звоню по поводу записи.'
   const base = !step || (lastOutcome && lastOutcome!=='no_suitable_time')

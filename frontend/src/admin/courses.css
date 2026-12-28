@@ -1,0 +1,47 @@
+.care { color:var(--admin-ink); font-size:14px; line-height:1.45 }
+.care h1,.care h2,.care p { margin:0 }
+.care h1 { font-size:clamp(25px,2.4vw,36px); letter-spacing:-.04em; font-weight:550 }
+.care h2 { font-size:19px; font-weight:600 }
+.care p,.care small { color:#576d65 }
+.care small { display:block; font-size:12px; margin-top:4px }
+.care-heading,.care-tools,.care-totals,.care button,.care a,.care-tools label,.care-groups span { display:flex; align-items:center; gap:9px }
+.care-heading { justify-content:space-between; margin-bottom:22px }
+.care button,.care a,.care-tools label { background:white; border:1px solid #d5e1da; border-radius:11px; color:#205c48; padding:10px 14px; text-decoration:none }
+.care button,.care a { cursor:pointer; font-weight:550 }
+.care button:hover,.care a:hover { background:#edf6f1; border-color:#57947b }
+.care-totals { gap:22px; margin-bottom:13px; flex-wrap:wrap; color:#50685f }
+.care-totals b { color:#1e382e; margin-left:3px }
+.care-groups { display:grid; grid-template-columns:repeat(6,1fr); gap:10px; margin-bottom:22px }
+.care-groups>* { display:block!important; text-align:left; background:white; border:1px solid var(--admin-line); border-radius:15px!important; padding:16px!important }
+.care-groups span { font-size:13px; gap:6px; color:#3e534c }
+.care-groups svg { color:var(--tone,#377862) }
+.care-groups b { display:block; font-size:28px; margin-top:7px; color:var(--admin-ink) }
+.care-groups button[aria-pressed=true] { border-color:#347a60; background:#e4f1ea; box-shadow:inset 0 0 0 1px #347a60 }
+.care-panel,.care-report { border:1px solid var(--admin-line); background:white; border-radius:18px; overflow:hidden }
+.care-tools { padding:18px 22px; flex-wrap:wrap }
+.care-tools h2 { margin-right:auto }
+.care-tools input { border:0; width:min(270px,60vw); color:var(--admin-ink); outline:none }
+.care-tools label:focus-within { outline:2px solid #307957 }
+.care-line { display:grid; grid-template-columns:1.2fr .66fr 1.28fr .96fr auto; gap:22px; align-items:center; padding:20px 22px; border-top:1px solid #e7ece9; overflow-wrap:anywhere }
+.care-line:hover { background:#fafcfb }
+.care-line a { font-size:13px; padding:9px 12px; justify-content:center }
+.care .care-labels { background:#eff4f1; padding-block:11px; color:#536b62; font-size:13px }
+.care-labels span:last-child { width:102px }
+.care-tag { display:inline-block; font-size:12px; font-weight:600; padding:3px 9px; border-radius:8px; color:var(--tone,#236147); background:var(--wash,#e7f4ec); margin-bottom:5px }
+.care .paused { --tone:#a43f2c; --wash:#fcece6 }
+.care .start { --tone:#885013; --wash:#fff2d6 }
+.care .review,.care .hold { --tone:#4d627b; --wash:#edf1f8 }
+.care progress { display:block; appearance:none; border:none; width:100%; height:7px; background:#e6eee9; border-radius:5px; overflow:hidden; margin-block:8px; accent-color:#338364 }
+.care progress::-webkit-progress-bar { background:#e6eee9 }
+.care progress::-webkit-progress-value { background:#338364; border-radius:5px }
+.care-report { padding:26px }
+.care-report>div { display:grid; grid-template-columns:130px 1fr 40px; gap:16px; margin:18px 0 }
+@media(max-width:1350px){.care-groups { grid-template-columns:repeat(3,1fr) }.care-groups>* { display:flex!important; justify-content:space-between; align-items:center }.care-groups b { margin:0 }.care-line { gap:12px; padding:16px }}
+@media(max-width:1100px){.care .care-labels { display:none }.care-line { grid-template-columns:1.4fr 1fr }.care-actions { grid-column:1/-1; grid-auto-flow:column }}
+@media(max-width:650px){.care-groups { grid-template-columns:1fr 1fr }.care-groups>* { padding:10px!important }.care-heading { flex-wrap:wrap }.care-groups svg { display:none }.care-groups b { font-size:20px }.care-line { font-size:13px }.care-report { padding:12px }}
+
+
+.care-actions { display:grid; gap:5px }
+.care-actions .care-call { background:#276f55; color:white; border-color:#276f55 }
+.care-actions .care-call:hover { background:#17553f }
+.care .care-tools label input { border:0; padding:0; box-shadow:none; min-height:0; height:22px }
