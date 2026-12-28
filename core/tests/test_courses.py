@@ -127,6 +127,33 @@ class CourseTests(TestCase):
         self.assertFalse(route.tasks.filter(status="open", kind="follow_up").exists())
         self.assertEqual(self.snapshot(route)["done"], 2)
 
+    def test_booking_review_does_not_follow_guest_into_next_session(self):
+        route = self.first()
+        save_contact(self.space, route.pk, "already_booked", "", None, self.front_desk)
+        self.assertEqual(self.snapshot(route)["group"], "review")
+        step = route.steps.get(sequence=3)
+        slot = self.space.slots.filter(service=step.service, status="free",
+            starts_at__date=self.space.demo_date + timedelta(days=1)).first()
+        book_slot(self.space, step.pk, slot.pk, self.front_desk)
+        self.assertEqual(self.snapshot(route)["tasks"], 0)
+        self.space.demo_date += timedelta(days=5)
+        self.space.save()
+        complete_step(self.space, step.pk, self.admin)
+        row = self.snapshot(route)
+        self.assertEqual((row["group"], row["done"], row["tasks"]), ("paused", 3, 1))
+        self.assertTrue(route.contacts.filter(outcome="already_booked").exists())
+
+    def test_completed_course_finishes_followup_without_counting_a_call_as_a_visit(self):
+        route = self.first()
+        save_contact(self.space, route.pk, "callback", "",
+                     (self.space.reference_now() + timedelta(days=1)).isoformat(), self.front_desk)
+        self.assertEqual(self.snapshot(route)["done"], 2)
+        for step in route.steps.filter(status="pending").order_by("sequence"):
+            complete_step(self.space, step.pk, self.admin)
+        monitor_route(self.space, route.pk)
+        row = self.snapshot(route)
+        self.assertEqual((row["group"], row["done"], row["tasks"]), ("done", 5, 0))
+
     def test_parallel_courses_and_cancelled_route(self):
         self.load([self.rows[0],dict(self.rows[0],course_uid="DEMO-COURSE-99")])
         data = course_board(self.space)

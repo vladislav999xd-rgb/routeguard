@@ -84,12 +84,14 @@ def monitor_route(workspace, route_id):
     steps = list(route.steps.filter(workspace=workspace).order_by("sequence")) if route.status == Route.Status.ACTIVE else []
     contact = route.contacts.filter(workspace=workspace).order_by("-created_at", "-id").first()
     course = getattr(route, "course", None)
+    if course and course.workspace_id == workspace.pk:
+        from .courses import course_decision, current_booking_contact
+        contact = current_booking_contact(course, steps, contact)
     for step in steps:
         reason = _step_reason(workspace, route, step, now, appointment_states.get(step.pk))
         if course and course.workspace_id == workspace.pk and reason in {
             "no_booking", "no_slot", "overdue", "due_soon", "missed", "cancelled",
         }:
-            from .courses import course_decision
             group, _ = course_decision(appointment_states[step.pk], course.check_dates[step.sequence-1],
                                        step.sequence > 1, contact, route.patient, now)
             if group == "hold" or (contact and contact.outcome == "callback" and contact.callback_at):
@@ -171,6 +173,10 @@ def monitor_route(workspace, route_id):
                            title__in=resolved_slots).update(status=Task.Status.DONE, completed_at=timezone.now())
     # A contact has no step ID. Only resolve it automatically for an unambiguous new booking.
     pending = [s for s in steps if s.status not in {RouteStep.Status.COMPLETED, RouteStep.Status.CANCELLED}]
+    # A serial course has only one actionable session, even with multiple sessions left.
+    if (course and course.workspace_id == workspace.pk and
+            all(s.required and s.predecessor_sequences is None for s in steps)):
+        pending = pending[:1]
     if len(pending) == 1 and appointment_states[pending[0].pk] == "scheduled":
         booking = pending[0].appointments.filter(workspace=workspace, status=Appointment.Status.SCHEDULED).first()
         if booking:

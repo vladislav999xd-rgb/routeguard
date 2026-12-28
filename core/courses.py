@@ -10,7 +10,7 @@ from .appointment_sync import reconcile_route_appointments, require_demo_import
 from .exceptions import DomainError
 from .models import CoursePlan, ContactResult, Patient, Route, RouteStep, Study, Task
 from .serializers import SAFE_DEMO_SERVICES, coordinator_service_label
-from .services import audit, author_name, recalculate_route
+from .services import BOOKING_REVIEWS, audit, author_name, recalculate_route
 
 FIELDS = ("course_uid", "patient_code", "service_name", "due_days", "check_days", "completed_days")
 
@@ -99,6 +99,18 @@ def _create_course(space, user, row, patient, service, due, checks, done):
     recalculate_route(route)
 
 
+def current_booking_contact(plan, steps, contact):
+    """Keep earlier booking comments in history, not in the next session's decision."""
+    if not contact or contact.outcome not in BOOKING_REVIEWS:
+        return contact
+    initial = len(plan.initial_plan["completed_days"].split("|")) if plan.initial_plan["completed_days"] else 0
+    # Imported dates are demo time. Compare only confirmations recorded by the application.
+    if any(s.sequence > initial and s.completed_at and s.completed_at > contact.created_at
+           and s.prerequisites_met() for s in steps):
+        return None
+    return contact
+
+
 def course_decision(state, check, done, contact, patient, now):
     if state == "completed":
         return "done", "Все сеансы подтверждены"
@@ -154,7 +166,8 @@ def course_board(space, *, manager=False):
             match = next(x for x in reconcile_route_appointments(space, route.pk)["steps"] if x["step_id"] == step.pk)
             state = match["state"] if match["state"] != "completed" else "unknown"
             booking = match["starts_at"]
-        group, action = course_decision(state, check, done, contact, route.patient, now)
+        active_contact = current_booking_contact(plan, steps, contact)
+        group, action = course_decision(state, check, done, active_contact, route.patient, now)
         counts[group] += 1
         guests.add(route.patient_id)
         total += len(steps)
